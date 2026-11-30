@@ -240,7 +240,7 @@ circuits:                                   # Plan Parts 4.3, 4.4, 5.1
   # take-down is charted once the machine has stopped.
   windows_hours:
     new_filter_at_start: [3, 1]
-    clotted_at_end: [2, 3]
+    clotted_at_end: [2, 3]            # after also bounds clot_charted (decisions.md 2026-11-29)
     clots_increasing_at_end: [3, 1]
     stopped_at_end: [2, 3]            # Discontinued or Recirculating
     reason_at_end: [2, 6]             # 225956

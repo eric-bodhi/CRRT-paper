@@ -51,12 +51,18 @@ class Circuits:
         for start, stop in charting or ((0, end_h),):
             h = start
             while h <= stop:
-                self.chart.append((cid, at(h), BLOOD_FLOW, None, 150.0))
+                self.chart.append((cid, at(h), at(h), BLOOD_FLOW, None, 150.0))
                 h += 1
         return self
 
-    def integrity(self, cid: int, h: float, value: str):
-        self.chart.append((cid, at(h), INTEGRITY, value, None))
+    def integrity(self, cid: int, h: float, value: str, stored_h: float | None = None):
+        self.chart.append((cid, at(h), at(h if stored_h is None else stored_h), INTEGRITY, value, None))
+        return self
+
+    def stored(self, cid: int, from_h: float, to_h: float, stored_h: float):
+        """Charting of circuit `cid` in [from_h, to_h] is stored at `stored_h`."""
+        self.chart = [(s, ct, at(stored_h) if s == cid and at(from_h) <= ct <= at(to_h) else st, *rest)
+                      for s, ct, st, *rest in self.chart]
         return self
 
     def run(self, cfg=CFG) -> dict[int, list[dict]]:
@@ -66,13 +72,13 @@ class Circuits:
                     "termination_class VARCHAR)")
         con.execute("CREATE TABLE crrt_cohort (circuit_id INTEGER, included BOOLEAN)")
         con.execute("CREATE TABLE chartevents (stay_id INTEGER, charttime TIMESTAMP, "
-                    "itemid INTEGER, value VARCHAR, valuenum DOUBLE)")
+                    "storetime TIMESTAMP, itemid INTEGER, value VARCHAR, valuenum DOUBLE)")
         for cid, end_h, cls, included in self.circuits:
             con.execute("INSERT INTO crrt_circuits VALUES (?, ?, ?, ?, ?, ?)",
                         [cid, cid, cid, ORIGIN, at(end_h), cls])
             con.execute("INSERT INTO crrt_cohort VALUES (?, ?)", [cid, included])
         if self.chart:
-            con.executemany("INSERT INTO chartevents VALUES (?, ?, ?, ?, ?)", self.chart)
+            con.executemany("INSERT INTO chartevents VALUES (?, ?, ?, ?, ?, ?)", self.chart)
         build_circuit_failure(con, cfg)
         cur = con.execute("SELECT * FROM circuit_failure_labels ORDER BY circuit_id, pred_time")
         cols = [d[0] for d in cur.description]
@@ -211,6 +217,51 @@ def test_clots_increasing_is_not_an_event_in_the_primary():
     assert {r["label"] for r in rows if r["scored"]} == {False}
 
 
+def test_clots_increasing_entry_moves_the_end_only_when_it_is_an_event():
+    """In the primary the filter runs on after `Clots Increasing`, so the
+    hours up to the machine stopping are scored negatives. Under the
+    sensitivity event classes the entry is the event and ends the filter."""
+    before, _ = C["windows_hours"]["clots_increasing_at_end"]
+    end = 30
+    entry = end - before + 0.5
+    assert end - entry > BLANK_H + STEP
+
+    primary = by_hour(Circuits().circuit(1, end, "clots_increasing")
+                      .integrity(1, entry, "Clots Increasing").run()[1])
+    assert primary[0]["end_time"] == at(end)
+    late = [h for h in primary if entry < h and h + BLANK_H < end]
+    assert late and all(primary[h]["label"] is False for h in late)
+
+    cfg = {**CFG, "outcomes": {**CFG["outcomes"], "circuit_failure": {
+        **O, "event_classes_primary": O["event_classes_sensitivity"]}}}
+    sens = Circuits().circuit(1, end, "clots_increasing").integrity(1, entry, "Clots Increasing").run(cfg)[1]
+    assert sens[0]["end_time"] == at(entry)
+
+
+# ── A clot charted mid-circuit ────────────────────────────────────────────
+
+_, CLOT_AFTER = C["windows_hours"]["clotted_at_end"]
+
+
+def test_rows_after_a_clot_charted_mid_circuit_are_not_scored():
+    """A `Clotted` entry outside the end window leaves the filter's state
+    unknown; rows from when it is stored on are not scored."""
+    clot, stored = 15, 16.5
+    rows = by_hour(Circuits().circuit(1, 40, "crrt_ended").integrity(1, clot, "Clotted", stored).run()[1])
+    for h, r in rows.items():
+        if WARMUP <= h < stored:
+            assert r["scored"], h
+        elif stored <= h and h + BLANK_H < 40:
+            assert r["not_scored_reason"] == "clot_charted", h
+
+
+def test_clot_charted_early_in_a_circuit_may_belong_to_the_previous_filter():
+    """The previous filter's `Clotted` can be charted up to the end window's
+    `after` hours into this one, so such an entry stops nothing."""
+    rows = Circuits().circuit(1, 40, "crrt_ended").integrity(1, CLOT_AFTER, "Clotted").run()[1]
+    assert "clot_charted" not in {r["not_scored_reason"] for r in rows}
+
+
 # ── Downtime ──────────────────────────────────────────────────────────────
 
 
@@ -226,6 +277,18 @@ def test_rows_in_a_pause_longer_than_the_gap_are_not_scored():
         elif WARMUP <= h <= pause_from + GAP:
             assert r["scored"], h
     assert rows[pause_to]["scored"]
+
+
+def test_downtime_reads_machine_charting_stored_by_the_row():
+    """Charting entered later in a batch is not available at t, so the
+    filter looks paused until the batch is stored."""
+    last_live, batch_at = 10, 10 + GAP + 4
+    rows = by_hour(Circuits().circuit(1, 30, "crrt_ended")
+                   .stored(1, last_live + 0.5, batch_at, batch_at).run()[1])
+    for h, r in rows.items():
+        if last_live + GAP < h < batch_at:
+            assert r["not_scored_reason"] == "downtime", h
+    assert rows[batch_at]["scored"]
 
 
 # ── Censoring at the maximum circuit age ──────────────────────────────────
@@ -254,10 +317,13 @@ def test_clot_after_the_maximum_age_is_not_observed():
             assert r["label"] is None and r["censor_reason"] == "max_age", h
 
 
-@pytest.mark.parametrize("cls, expected", [("clotted", True), ("long_running", False)])
-def test_end_before_the_maximum_age_is_observed_even_if_the_window_runs_past_it(cls, expected):
+@pytest.mark.parametrize("cls", ["clotted", "long_running"])
+def test_window_past_the_maximum_age_is_censored_however_the_filter_ends(cls):
+    """Whether a window runs past max_age is known at t. Keeping it when the
+    filter happened to come down first would select rows on the outcome."""
     end = MAX_AGE - 2
     rows = by_hour(Circuits().circuit(1, end, cls).run()[1])
-    h = end - 3  # window (h, h + H] crosses MAX_AGE when H > 5
-    assert h + H > MAX_AGE
-    assert rows[h]["label"] is expected and rows[h]["censor_reason"] is None
+    crossing = [h for h, r in rows.items() if r["scored"] and h + H > MAX_AGE]
+    assert crossing
+    for h in crossing:
+        assert rows[h]["label"] is None and rows[h]["censor_reason"] == "max_age", h
