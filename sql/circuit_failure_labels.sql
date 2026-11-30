@@ -11,11 +11,15 @@
 -- first rule it fails in `not_scored_reason`; the model stages read
 -- `WHERE scored`.
 --
--- The filter ends at `end_time`: the earlier of the last machine charting
--- and the System Integrity entry that documents the circuit's termination
--- class (`Clotted`, or `Clots Increasing`), searched in the same window
--- crrt_circuits used to classify it. A clot charted before the machine stops
--- is the moment the filter failed; scoring after it predicts the present.
+-- The filter ends at `end_time`. For a circuit whose class is in
+-- `event_classes`, that is the earlier of the last machine charting and the
+-- System Integrity entry that documents the class (`Clotted`, or
+-- `Clots Increasing`), searched in the same window crrt_circuits used to
+-- classify it: a clot charted before the machine stops is the moment the
+-- filter failed, and scoring after it predicts the present. For every other
+-- circuit it is the last machine charting. In the primary a filter charted
+-- `Clots Increasing` runs on until it is taken down, and those hours are
+-- negatives (decisions.md 2026-11-29, "Circuit-failure rows").
 --
 -- Scoring rules, in order:
 --   1. unclear_excluded: the circuit's class is in `unclear_classes` and
@@ -27,20 +31,25 @@
 --   4. blanking: within `blanking` of end_time, or after it (Part 6.2).
 --      Applied at every circuit end, whatever its class, so that which rows
 --      are scored does not depend on the label.
---   5. downtime: no machine charting in the `running_gap` before the row.
---      The filter is paused; there is nothing to alert on.
+--   5. clot_charted: a `Clotted` entry on the stay, charted more than the
+--      `clotted_at_end` window's `after` hours past circuit_start (earlier
+--      ones may document the previous filter), is stored by the row. Outside
+--      the end window it leaves the filter's state unknown.
+--   6. downtime: no machine charting stored by the row falls in the
+--      `running_gap` before it. The filter is paused, or looks paused to a
+--      system that reads the chart at t; there is nothing to alert on.
 --
 -- Label, for scored rows: did the filter end as an event in (t, t + horizon]?
 -- Follow-up stops at circuit_start + `max_age`.
---   true   an `event_classes` end_time falls in the window, by max_age.
---   NULL   a `death_classes` end_time falls in the window, by max_age, and
+--   NULL   the window runs past max_age. This is known at t from the
+--          circuit's age, whatever happens next, so the censor does not
+--          select rows on the outcome.
+--   true   an `event_classes` end_time falls in the window.
+--   NULL   a `death_classes` end_time falls in the window and
 --          `death_handling` is 'censor' (a sensitivity analysis).
---   false  the filter came down in the window, by max_age, for a reason
---          that is not an event (death included when `death_handling` is
---          'competing', Part 5.3), or the whole window ends by max_age and
---          the filter ran through it.
---   NULL   otherwise: the window runs past max_age with the filter still
---          up at max_age, so the outcome is not observed.
+--   false  the filter came down in the window for a reason that is not an
+--          event (death included when `death_handling` is 'competing',
+--          Part 5.3), or it ran through the window.
 -- censor_reason says which NULL a row is.
 --
 -- Parameters are DuckDB variables, set from config/config.yaml by
@@ -61,12 +70,26 @@ documented_end AS (
     JOIN chartevents AS x
       ON x.stay_id = c.stay_id
      AND x.itemid = getvariable('system_integrity_itemid')
-    WHERE (c.termination_class = 'clotted' AND x.value = 'Clotted'
+    WHERE list_contains(getvariable('event_classes'), c.termination_class)
+      AND ((c.termination_class = 'clotted' AND x.value = 'Clotted'
            AND x.charttime BETWEEN c.circuit_end - getvariable('clotted_at_end_before')
                                AND c.circuit_end + getvariable('clotted_at_end_after'))
        OR (c.termination_class = 'clots_increasing' AND x.value = 'Clots Increasing'
            AND x.charttime BETWEEN c.circuit_end - getvariable('clots_increasing_at_end_before')
-                               AND c.circuit_end + getvariable('clots_increasing_at_end_after'))
+                               AND c.circuit_end + getvariable('clots_increasing_at_end_after')))
+    GROUP BY c.circuit_id
+),
+
+-- When a `Clotted` entry outside the circuit's first `clotted_at_end_after`
+-- hours is first stored.
+clot_charted AS (
+    SELECT c.circuit_id, min(greatest(x.charttime, x.storetime)) AS clot_known_at
+    FROM circ AS c
+    JOIN chartevents AS x
+      ON x.stay_id = c.stay_id
+     AND x.itemid = getvariable('system_integrity_itemid')
+    WHERE x.value = 'Clotted'
+      AND x.charttime > c.circuit_start + getvariable('clotted_at_end_after')
     GROUP BY c.circuit_id
 ),
 
@@ -76,6 +99,7 @@ ends AS (
         -- least() skips NULL: circuits with no documenting entry end at
         -- circuit_end.
         least(c.circuit_end, d.documented_at) AS end_time,
+        k.clot_known_at,
         list_contains(getvariable('event_classes'), c.termination_class) AS is_event,
         list_contains(getvariable('death_classes'), c.termination_class)
             AND getvariable('death_handling') = 'censor' AS is_censored,
@@ -83,6 +107,7 @@ ends AS (
             AND getvariable('unclear_handling') = 'exclude' AS is_excluded
     FROM circ AS c
     LEFT JOIN documented_end AS d USING (circuit_id)
+    LEFT JOIN clot_charted AS k USING (circuit_id)
 ),
 
 grid AS (
@@ -90,19 +115,23 @@ grid AS (
     FROM ends
 ),
 
+-- Machine charting by when it was stored, with the latest charttime stored
+-- by then: charting can be entered out of order.
 machine AS (
-    SELECT DISTINCT stay_id, charttime
+    SELECT stay_id, greatest(charttime, storetime) AS available_at,
+           max(charttime) OVER (PARTITION BY stay_id
+                                ORDER BY greatest(charttime, storetime)) AS last_charted
     FROM chartevents
     WHERE list_contains(getvariable('machine_itemids'), itemid)
       AND valuenum IS NOT NULL
 ),
 
--- The last machine charting at or before each prediction time.
+-- The last machine charting stored by each prediction time.
 running AS (
-    SELECT g.*, m.charttime AS last_machine_at
+    SELECT g.*, m.last_charted AS last_machine_at
     FROM grid AS g
     ASOF LEFT JOIN machine AS m
-      ON m.stay_id = g.stay_id AND m.charttime <= g.pred_time
+      ON m.stay_id = g.stay_id AND m.available_at <= g.pred_time
 ),
 
 flagged AS (
@@ -113,6 +142,7 @@ flagged AS (
             WHEN pred_time - circuit_start < getvariable('warmup') THEN 'warmup'
             WHEN pred_time - circuit_start >= getvariable('max_age') THEN 'past_max_age'
             WHEN pred_time + getvariable('blanking') >= end_time THEN 'blanking'
+            WHEN clot_known_at <= pred_time THEN 'clot_charted'
             WHEN last_machine_at IS NULL
               OR pred_time - last_machine_at > getvariable('running_gap') THEN 'downtime'
         END AS not_scored_reason
@@ -135,15 +165,15 @@ SELECT
     not_scored_reason IS NULL AS scored,
     CASE
         WHEN not_scored_reason IS NOT NULL THEN NULL
-        WHEN end_time <= window_end AND end_time <= censor_time THEN
+        WHEN window_end > censor_time THEN NULL
+        WHEN end_time <= window_end THEN
             CASE WHEN is_event THEN true WHEN is_censored THEN NULL ELSE false END
-        WHEN window_end <= censor_time THEN false
+        ELSE false
     END AS label,
     CASE
         WHEN not_scored_reason IS NOT NULL THEN NULL
-        WHEN end_time <= window_end AND end_time <= censor_time THEN
-            CASE WHEN is_censored THEN 'death' END
         WHEN window_end > censor_time THEN 'max_age'
+        WHEN end_time <= window_end AND is_censored THEN 'death'
     END AS censor_reason
 FROM windows
 ORDER BY circuit_id, pred_time;

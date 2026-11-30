@@ -2,6 +2,89 @@
 
 Every judgment call, with its date (plan Part 14). Newest first.
 
+## 2026-11-29 — Circuit-failure rows
+
+**Context.** A read-only audit of `src/`, `sql/` and `tests/` on 2026-11-16
+found four places where `sql/circuit_failure_labels.sql` chose rows or
+labels with information not available at *t*, or contradicted this log.
+Each is fixed below, with a test that failed before the fix. Circuits,
+termination classes and the adjudication sample do not change.
+
+**1. A window that runs past 72 h is censored, however the filter ends.**
+Before, such a window kept its label when the filter came down before the
+cap and was censored otherwise. Which rows were kept then depended on the
+outcome: prevalence among the kept rows was 3.67% against 1.31% of all
+rows there. The 2026-10-17 entry calls this censor "independent by
+construction". Now it is: whether the window crosses 72 h is known at *t*
+from the circuit's age. 2,613 labelled rows (80 positive) become censored.
+
+**2. `Clots Increasing` ends the filter only when it is an event.** Before,
+a `clots_increasing` circuit's `end_time` moved to the documenting entry in
+every analysis. In the primary that class is a non-event and the filter
+ran on until it was taken down, so the hours between the entry and the
+machine stopping were blanked or dropped. They are the hardest negatives,
+and the hours where the nurse-observation comparator alerts. `end_time`
+now moves only for a class in `event_classes`. It moves back to
+`circuit_end` for 287 circuits in the primary; 408 blanked rows become
+negatives and 37 censored. The sensitivity label (`clotted` plus
+`clots_increasing`) is unchanged.
+
+**3. Rows after a `Clotted` entry charted mid-circuit are not scored**
+(`not_scored_reason = 'clot_charted'`). The circuit definition follows
+filter identity, and 188 included circuits have a `Clotted` entry more than
+2 h before their end with no New Filter after it. Whether those are filter
+losses or charting noise is a clinical question. Until it is answered, the
+state of the filter after such an entry is unknown, so those hours are not
+scored. The rule reads the entry's stored time, so it uses only the past.
+- An entry in the circuit's first `clotted_at_end` `after` hours (3 h) is
+  ignored: it may document the previous filter's end.
+- 3,941 rows in 153 circuits, 202 of them previously positive.
+- Not fixed: rows before such an entry are still labelled by how the
+  circuit ended. The audit counted 967 negative rows with a `Clotted`
+  inside their horizon.
+
+**4. Downtime reads machine charting stored by *t*.** Before, it read
+`charttime`, so a row counted as running on charting entered after *t*. The
+2026-10-03 entry says the rule "can run in real time"; it now can, and it
+follows the leakage checklist (`storetime` where available). It is
+measured, not assumed, that most of the change is late entry rather than
+paused filters:
+- 27,233 more rows are in downtime (8.6% of scored rows).
+- For those rows, the machine charting from the 2 h before *t* was first
+  stored a median 37 min after *t* (90th percentile 2.4 h). About half
+  are isolated single hours.
+- The change hits both labels at the same rate: 733 of 8,639 positive rows
+  and 25,808 of 303,210 negatives (8.5% each).
+
+Kept over reverting to `charttime` because the alternative scores hours
+chosen with information entered later, which a reviewer could fairly call
+selection on the future. The cost is rows, not bias.
+
+**Result (primary, H = 6 h).** These supersede the counts in the 2026-10-03
+and 2026-10-17 entries and the coverage tables, which were built before
+this change.
+
+| | Before | After |
+|---|---|---|
+| Scored rows | 317,028 | 286,569 |
+| Blanking | 5,801 | 5,315 |
+| Clot charted | — | 3,941 |
+| Downtime | 4,660 | 31,664 |
+| Positive rows | 8,639 | 7,624 |
+| Labelled rows | 311,849 | 279,492 |
+| Prevalence | 2.77% | 2.73% |
+| Censored at 72 h | 5,179 | 7,077 |
+
+Warm-up (16,828) and past-max-age (19,719) rows, and the grid of 364,036
+rows, are unchanged.
+
+**For the authors.**
+- Put the mid-circuit `Clotted` question to the clinical co-investigator:
+  is such an entry a lost filter? If yes, those circuits should end there,
+  which changes termination classes and the adjudication frame.
+- Rerun stages 4–6 of `run_all.sh` so the stored tables, feature coverage
+  and sensitivity analyses reflect this.
+
 ## 2026-10-17 — Hypophosphatemia is compared against the last known phosphate
 
 **Decision.** Hypophosphatemia gets one simple comparator, the last known
