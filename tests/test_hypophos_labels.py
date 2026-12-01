@@ -118,6 +118,52 @@ def test_thresholds_are_ordered():
     assert HP["severe_mg_dl"] < HP["sensitivity_mg_dl"] < HP["moderate_mg_dl"]
 
 
+# ── Patients and stays ────────────────────────────────────────────────────
+
+
+def test_results_and_orders_stay_with_their_patient_and_stay():
+    """Patient 1: normal draws to hour 30, no orders. Patient 2: draws to the
+    end, a low and a repletion order. Patient 3: one stay, two circuits, a
+    low between their starts. Each patient's rows read only their own
+    results and orders, and a low before a stay's second circuit still
+    counts from the stay's first."""
+    end, last_draw, low_2, order_2, low_3 = 60, 30, 20, 42, 10
+    con = duckdb.connect()
+    con.execute("CREATE TABLE crrt_circuits (circuit_id INTEGER, subject_id INTEGER, "
+                "hadm_id INTEGER, stay_id INTEGER, circuit_start TIMESTAMP, "
+                "circuit_end TIMESTAMP)")
+    con.execute("CREATE TABLE crrt_cohort (circuit_id INTEGER, included BOOLEAN)")
+    con.execute("CREATE TABLE labevents (subject_id INTEGER, itemid INTEGER, "
+                "charttime TIMESTAMP, storetime TIMESTAMP, valuenum DOUBLE)")
+    con.execute("CREATE TABLE prescriptions (subject_id INTEGER, drug VARCHAR, "
+                "route VARCHAR, starttime TIMESTAMP)")
+    con.execute("CREATE TABLE admissions (hadm_id INTEGER, deathtime TIMESTAMP)")
+    # circuit, patient (= admission = stay), start, end
+    for cid, pid, s, e in ((1, 1, 0, end), (2, 2, 0, end), (3, 3, 0, low_3 + 10), (4, 3, low_3 + 12, end)):
+        con.execute("INSERT INTO crrt_circuits VALUES (?, ?, ?, ?, ?, ?)", [cid, pid, pid, pid, at(s), at(e)])
+        con.execute("INSERT INTO crrt_cohort VALUES (?, true)", [cid])
+    con.execute("INSERT INTO admissions VALUES (1, NULL), (2, NULL), (3, NULL)")
+    labs = [(1, h, NORMAL) for h in range(0, last_draw + 1, 6)]
+    labs += [(2, h, LOW if h == low_2 else NORMAL) for h in range(0, end + 1, 2)]
+    labs += [(3, 0, NORMAL), (3, low_3, LOW)]
+    con.executemany("INSERT INTO labevents VALUES (?, ?, ?, ?, ?)",
+                    [[pid, PHOS, at(h), at(h + LAG), v] for pid, h, v in labs])
+    con.execute("INSERT INTO prescriptions VALUES (2, ?, 'IV', ?)", [IV_DRUG.title(), at(order_2)])
+    build_hypophos(con, CFG)
+    cur = con.execute("SELECT * FROM hypophos_labels ORDER BY circuit_id, pred_time")
+    cols = [d[0] for d in cur.description]
+    rows = [dict(zip(cols, r)) for r in cur.fetchall()]
+    assert len({(r["circuit_id"], r["pred_time"]) for r in rows}) == len(rows)
+
+    one = {(r["pred_time"] - ORIGIN).total_seconds() / 3600: r for r in rows if r["circuit_id"] == 1}
+    assert all(r["first_low_at"] is None and r["known_value"] in (None, NORMAL) for r in one.values())
+    assert one[last_draw + MAX_AGE + 2]["not_scored_reason"] == "no_known_value"
+    probe = order_2 - 2   # scored, no draw of patient 1 after it, before patient 2's order
+    assert one[probe]["scored"] and one[probe]["censor_reason"] == "unmeasured"
+
+    assert {r["not_scored_reason"] for r in rows if r["circuit_id"] == 4} == {"already_low"}
+
+
 # ── At risk ───────────────────────────────────────────────────────────────
 
 

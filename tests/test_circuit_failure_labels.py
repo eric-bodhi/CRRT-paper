@@ -117,6 +117,22 @@ def test_sql_has_no_numeric_literals():
 # ── Rows ──────────────────────────────────────────────────────────────────
 
 
+def test_another_stays_charting_does_not_reach_a_circuit():
+    """Circuit 2's `Clotted` entries (one mid-circuit, one inside circuit 1's
+    end window) and its machine charting during circuit 1's pause belong to
+    stay 2 only."""
+    before, _ = C["windows_hours"]["clotted_at_end"]
+    end, pause_from, pause_to = 30, 10, 10 + GAP + 3
+    rows = Circuits().circuit(1, end, "clotted", charting=((0, pause_from), (pause_to, end))) \
+        .circuit(2, end, "crrt_ended") \
+        .integrity(2, 15, "Clotted").integrity(2, end - before + 0.5, "Clotted").run()
+    one = rows[1]
+    assert one[0]["end_time"] == at(end)
+    reasons = {r["not_scored_reason"] for r in one}
+    assert "clot_charted" not in reasons and "downtime" in reasons
+    assert "clot_charted" in {r["not_scored_reason"] for r in rows[2]}
+
+
 def test_one_row_per_step_and_only_included_circuits():
     rows = Circuits().circuit(1, 10, "crrt_ended").circuit(2, 10, "crrt_ended", included=False).run()
     assert set(rows) == {1}

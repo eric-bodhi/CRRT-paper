@@ -108,7 +108,9 @@ class Chart:
         build_static_features(con, cfg)
         cur = con.execute("SELECT * FROM static_features")
         cols = [d[0] for d in cur.description]
-        return {r[0]: dict(zip(cols, r)) for r in cur.fetchall()}
+        rows = cur.fetchall()
+        assert len({r[0] for r in rows}) == len(rows), "more than one row for a circuit"
+        return {r[0]: dict(zip(cols, r)) for r in rows}
 
 
 # ── Parameter binding ─────────────────────────────────────────────────────
@@ -170,6 +172,7 @@ def test_other_stays_never_count():
     assert rows[1]["weight_kg"] is None and rows[1]["service"] is None
     assert rows[1]["sofa_no_cv"] is None and rows[1]["sepsis3"] is False
     assert rows[2]["weight_kg"] == WEIGHT and rows[2]["sepsis3"] is True
+    assert (rows[1]["sex"], rows[2]["sex"]) == ("F", "M")
 
 
 # ── Body size ─────────────────────────────────────────────────────────────

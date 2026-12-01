@@ -184,10 +184,12 @@ def test_type_charted_before_the_circuit_counts_however_long_before():
 
 
 def test_other_stays_never_count():
-    rows = (Chart().circuit(1, 0, 2).type(1, TUNNELED, stay=2).inserted(1, day(0), stay=2)
-            .run())
+    rows = (Chart().circuit(1, 0, 2).circuit(2, 0, 2, stay=2)
+            .type(1, TUNNELED, stay=2).inserted(1, day(0), stay=2).run())
     assert rows[(1, 2)]["catheter_type_last"] is None
     assert rows[(1, 2)]["catheter_age_days"] is None
+    assert rows[(2, 2)]["catheter_type_last"] == "tunneled"
+    assert rows[(2, 2)]["catheter_age_days"] is not None
 
 
 # ── Catheter age ──────────────────────────────────────────────────────────

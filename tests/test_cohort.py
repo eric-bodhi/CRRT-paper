@@ -153,12 +153,16 @@ def test_admission_history_flags_whenever_charted():
 
 
 def test_last_dialysis_counts_only_before_crrt_start():
-    w = World().stay(1, circuits=[(10, MIN_H + 10)]).stay(2, circuits=[(10, MIN_H + 10)])
+    """Stay 3 starts after stay 2's date, so only the stay join keeps stay 2
+    from being compared with the wrong start."""
+    w = (World().stay(1, circuits=[(10, MIN_H + 10)]).stay(2, circuits=[(10, MIN_H + 10)])
+         .stay(3, circuits=[(20, MIN_H + 10)]))
     w.dates += [(1, DIAL["last_dialysis_itemid"], at(-24)),
                 (2, DIAL["last_dialysis_itemid"], at(12))]
     rows = w.run()
     assert one(rows, 1)["chronic_dialysis"]
     assert not one(rows, 2)["chronic_dialysis"]
+    assert not one(rows, 3)["chronic_dialysis"]
 
 
 def test_tunneled_catheter_counts_only_before_crrt_start():
@@ -166,10 +170,12 @@ def test_tunneled_catheter_counts_only_before_crrt_start():
             .stay(1, circuits=[(10, MIN_H + 10)]).chart_row(1, 5, TUNNELED_ITEM, TUNNELED_VALUE)
             .stay(2, circuits=[(10, MIN_H + 10)]).chart_row(2, 15, TUNNELED_ITEM, TUNNELED_VALUE)
             .stay(3, circuits=[(10, MIN_H + 10)]).chart_row(3, 5, TUNNELED_ITEM, "Temporary")
+            .stay(4, circuits=[(20, MIN_H + 10)])
             .run())
     assert one(rows, 1)["src_tunneled_catheter"] and one(rows, 1)["chronic_dialysis"]
     assert not one(rows, 2)["chronic_dialysis"]
     assert not one(rows, 3)["chronic_dialysis"]
+    assert not one(rows, 4)["chronic_dialysis"]
 
 
 def test_crrt_start_is_the_first_circuit_long_enough_to_count():
@@ -183,11 +189,13 @@ def test_crrt_start_is_the_first_circuit_long_enough_to_count():
 
 
 def test_icd_on_an_earlier_admission_is_primary_evidence():
-    w = World().stay(1)
+    """Only patient 1's earlier admission counts; patient 2 has none."""
+    w = World().stay(1).stay(2)
     w.admissions.append((100, 1, ORIGIN - timedelta(days=365)))
     w.icd.append((100, ICD))
-    r = w.run()[0]
-    assert r["src_prior_admission_icd"] and r["chronic_dialysis"]
+    rows = w.run()
+    assert one(rows, 1)["src_prior_admission_icd"] and one(rows, 1)["chronic_dialysis"]
+    assert not one(rows, 2)["chronic_dialysis"]
 
 
 def test_icd_on_a_later_admission_is_not_evidence():

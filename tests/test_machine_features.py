@@ -291,6 +291,34 @@ def test_derived_signal_waits_for_its_last_component():
     assert rows[(1, 3)]["pressure_drop_last"] == 100
 
 
+# Each derived signal and the raw signals it is computed from.
+COMPONENTS = {
+    "pressure_drop": {"filter_pressure", "return_pressure"},
+    "tmp": {"filter_pressure", "return_pressure", "effluent_pressure"},
+    "uf_rate": {"pbp_rate", "replacement_rate", "fluid_removal_rate"},
+    "pressure_drop_per_blood_flow": {"filter_pressure", "return_pressure", "blood_flow"},
+    "tmp_per_uf_rate": {"filter_pressure", "return_pressure", "effluent_pressure",
+                        "pbp_rate", "replacement_rate", "fluid_removal_rate"},
+}
+assert set(COMPONENTS) == set(DERIVED)
+RAW = {"filter_pressure": 200, "return_pressure": 100, "effluent_pressure": -20,
+       "blood_flow": 150, "pbp_rate": 1000, "replacement_rate": 800, "fluid_removal_rate": 200}
+
+
+@pytest.mark.parametrize("late", sorted(RAW))
+def test_every_derived_signal_waits_for_each_of_its_components(late):
+    c = Chart().circuit(1, 0, 3)
+    for name, v in RAW.items():
+        c.value(name, 1, v, stored_h=2.5 if name == late else None)
+    rows = c.run()
+    for derived, parts in COMPONENTS.items():
+        if late in parts:
+            assert rows[(1, 2)][f"{derived}_last"] is None, derived
+            assert rows[(1, 3)][f"{derived}_last"] is not None, derived
+        else:
+            assert rows[(1, 2)][f"{derived}_last"] is not None, derived
+
+
 def test_derived_signals_use_bounded_pressures():
     low, high = BOUNDS[SIG["filter_pressure"]]
     c = pressures(Chart().circuit(1, 0, 2), 1, f=high + MARGIN, r=100, e=0)
@@ -298,6 +326,12 @@ def test_derived_signals_use_bounded_pressures():
 
 
 # ── CRRT mode ─────────────────────────────────────────────────────────────
+
+
+def test_crrt_mode_from_an_earlier_filter_never_counts():
+    rows = Chart().circuit(1, 0, 4).circuit(2, 5, 8).mode(3, "CVVH").run()
+    assert rows[(1, 4)]["crrt_mode_last"] == "CVVH"
+    assert rows[(2, 6)]["crrt_mode_last"] is None
 
 
 def test_crrt_mode_is_the_latest_stored():

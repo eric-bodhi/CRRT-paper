@@ -107,6 +107,25 @@ def test_sql_has_no_numeric_literals():
     assert not re.findall(r"\b\d+(?:\.\d+)?\b", code)
 
 
+# ── Stays ─────────────────────────────────────────────────────────────────
+
+
+def test_another_stays_documentation_never_reaches_a_circuit():
+    """Stay 2 documents everything around the same hours as stay 1's
+    undocumented run. None of it may reach stay 1."""
+    rows = (Stays().stay(1).machine(1, 0, 10)
+            .stay(2, death_h=10.5, out_h=10.5).machine(2, 0, 10)
+            .integrity(2, 0.5, "New Filter").integrity(2, 10, "Clotted")
+            .integrity(2, 10, "Clots Increasing").integrity(2, 10, "Discontinued")
+            .reason(2, 10, "Clotted").run())
+    (c,) = by_stay(rows, 1)
+    assert not (c["starts_new_filter"] or c["end_clotted"] or c["end_clots_increasing"]
+                or c["end_stopped"] or c["end_death"] or c["end_icu_discharge"])
+    assert c["end_reason"] is None and c["termination_class"] == "crrt_ended"
+    (d,) = by_stay(rows, 2)
+    assert d["end_clotted"] and d["end_death"] and d["end_icu_discharge"]
+
+
 # ── Circuit boundaries ────────────────────────────────────────────────────
 
 
