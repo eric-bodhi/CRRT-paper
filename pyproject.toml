@@ -32,7 +32,16 @@ packages = ["src/crrt"]
 [dependency-groups]
 dev = [
     "pytest>=8.3",
+    "ruff>=0.17.6",
 ]
+
+[tool.ruff.lint]
+# Errors only: undefined and unused names, syntax, bare comparisons. Listed
+# explicitly because ruff's default set grows between versions, and a lint
+# that changes under an unchanged lockfile entry is noise. E741 (`l`, `O` as
+# names) is left out: the tests use `O` for the outcomes config throughout.
+select = ["E4", "E7", "E9", "F"]
+ignore = ["E741"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
