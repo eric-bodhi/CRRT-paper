@@ -16,10 +16,10 @@
 # build the database and the pages, then put an Adjudicate launcher on the
 # desktop.
 #
-# Usage: ./adjudicate.sh
+# Usage: ./adjudicate.sh READER   (the role in adjudication_readers, e.g. a)
 # Then double-click Adjudicate on the desktop.
 
 set -euo pipefail
 
 cd "$(dirname "$0")"
-uv run python -m crrt.adjudication_setup
+uv run python -m crrt.adjudication_setup "$@"

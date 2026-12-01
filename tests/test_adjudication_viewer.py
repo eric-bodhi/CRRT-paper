@@ -23,7 +23,7 @@ from datetime import datetime, timedelta
 import pytest
 
 from crrt import adjudication_app, adjudication_viewer, config
-from crrt.adjudication import draw, fingerprint
+from crrt.adjudication import assignment_fingerprint, draw, fingerprint
 from crrt.adjudication_app import MANIFEST, PRACTICE_SHEET, SHEET, check, make_server, send_file, settings
 from crrt.adjudication_viewer import PACKAGE_FILES, build, clock, export, package_name, windows_python
 
@@ -33,7 +33,8 @@ CFG = config.load()
 O = CFG["outcomes"]["circuit_failure"]
 STRATA = O["adjudication_strata"]
 VIEW = O["adjudication_view_hours"]
-N_SAMPLE = sum(s["circuits"] for s in STRATA.values())
+READERS = O["adjudication_readers"]
+READER = READERS["split"][0]
 F = CFG["features"]
 PRESSURE = F["machine_signals"]["filter_pressure"]
 INTEGRITY = CFG["circuits"]["system_integrity_itemid"]
@@ -83,6 +84,21 @@ def world() -> duckdb.DuckDBPyConnection:
     return con
 
 
+def circuits_of(con, reader) -> int:
+    return con.execute("SELECT count(*) FROM adjudication_assignment WHERE reader = ?", [reader]).fetchone()[0]
+
+
+N_SAMPLE = circuits_of(world(), READER)
+
+
+def frozen(con):
+    """CFG with the test world's sample and assignment frozen."""
+    cfg = copy.deepcopy(CFG)
+    cfg["outcomes"]["circuit_failure"]["adjudication_sample_sha256"] = fingerprint(con)
+    cfg["outcomes"]["circuit_failure"]["adjudication_assignment_sha256"] = assignment_fingerprint(con)
+    return cfg
+
+
 @pytest.fixture(autouse=True)
 def no_download(tmp_path_factory, monkeypatch):
     """A stand-in for python.org's Windows Python, so no test downloads it."""
@@ -96,9 +112,8 @@ def no_download(tmp_path_factory, monkeypatch):
 @pytest.fixture
 def built(tmp_path):
     con = world()
-    cfg = copy.deepcopy(CFG)
-    cfg["outcomes"]["circuit_failure"]["adjudication_sample_sha256"] = fingerprint(con)
-    build(con, cfg, tmp_path)
+    cfg = frozen(con)
+    build(con, cfg, tmp_path, READER)
     return con, cfg, tmp_path
 
 
@@ -108,7 +123,39 @@ def pages(out):
 
 def test_build_refuses_a_sample_that_is_not_the_frozen_one(tmp_path):
     with pytest.raises(SystemExit, match="does not match"):
-        build(world(), CFG, tmp_path)
+        build(world(), CFG, tmp_path, READER)
+
+
+def test_build_refuses_an_assignment_that_is_not_the_frozen_one(tmp_path):
+    con = world()
+    cfg = frozen(con)
+    cfg["outcomes"]["circuit_failure"]["adjudication_assignment_sha256"] = "0" * 64
+    with pytest.raises(SystemExit, match="adjudication_assignment does not match"):
+        build(con, cfg, tmp_path, READER)
+
+
+def test_build_refuses_a_reader_with_no_role(tmp_path):
+    con = world()
+    with pytest.raises(SystemExit, match="is not a reader"):
+        build(con, frozen(con), tmp_path, "nobody")
+
+
+def test_each_reader_gets_their_own_circuits_and_the_same_practice(tmp_path):
+    """Page k of a reader is the circuit their assignment row k names."""
+    con = world()
+    cfg = frozen(con)
+    for reader in [*READERS["split"], READERS["overlap"]]:
+        want = dict(con.execute("SELECT review_order, circuit_start FROM adjudication_assignment "
+                                "WHERE reader = ?", [reader]).fetchall())
+        got = {p["n"]: p["start"] for p in adjudication_viewer.gather(con, cfg, reader) if p["kind"] == "sample"}
+        assert got == want
+        build(con, cfg, tmp_path / reader, reader)
+        assert len(list((tmp_path / reader).glob("circuit_*.html"))) == len(want)
+        assert settings(tmp_path / reader)["reader"] == reader
+        assert settings(tmp_path / reader)["sample_size"] == len(want)
+    practice = {r: sorted(p.read_text() for p in (tmp_path / r / "practice").glob("practice_*.html"))
+                for r in [*READERS["split"], READERS["overlap"]]}
+    assert len({tuple(v) for v in practice.values()}) == 1
 
 
 def test_one_page_per_sampled_and_practice_circuit(built):
@@ -164,7 +211,7 @@ def test_the_verdict_sheet_is_never_overwritten(built):
     assert [int(r[0]) for r in rows[1:]] == list(range(1, N_SAMPLE + 1))
     rows[1][1] = O["adjudication_verdicts"][0]
     csv.writer((out / SHEET).open("w", newline="")).writerows(rows)
-    build(con, cfg, out)
+    build(con, cfg, out, READER)
     assert list(csv.reader((out / SHEET).open()))[1][1] == O["adjudication_verdicts"][0]
 
 
@@ -204,6 +251,7 @@ def test_the_file_to_send_has_order_and_verdict_only(built):
     fill(out)
     send = check(settings(out), out)
     rows = list(csv.reader(send.open()))
+    assert send.name.endswith(f"_{READER}.csv")
     assert rows[0] == ["review_order", "verdict"]
     assert all(len(r) == 2 for r in rows)
     assert "250" not in send.read_text()
@@ -358,8 +406,9 @@ def test_the_export_holds_the_pages_and_the_app_and_no_answers(built, tmp_path):
     exported.mkdir(parents=True)
     for name in (SHEET, PRACTICE_SHEET, send.name):   # as if this machine had clicked too
         (exported / name).write_bytes((out / name).read_bytes())
-    package = export(con, cfg, exported)
-    assert package == exported.parent / package_name(cfg)
+    package = export(con, cfg, exported, READER)
+    assert package == exported.parent / package_name(cfg, READER)
+    assert READER in package.name
     with zipfile.ZipFile(package) as z:
         names = set(z.namelist())
         pages = {p.relative_to(exported).as_posix() for p in exported.rglob("*.html")}
@@ -370,14 +419,14 @@ def test_the_export_holds_the_pages_and_the_app_and_no_answers(built, tmp_path):
 
 def test_the_export_refuses_a_sample_that_is_not_the_frozen_one(tmp_path):
     with pytest.raises(SystemExit, match="does not match"):
-        export(world(), CFG, tmp_path / "adjudication")
+        export(world(), CFG, tmp_path / "adjudication", READER)
     assert not list(tmp_path.glob("*.zip"))
 
 
 def test_build_writes_the_settings_the_app_reads(built):
     _, cfg, out = built
     assert json.loads((out / MANIFEST).read_text()) == {
-        "sample_sha256": cfg["outcomes"]["circuit_failure"]["adjudication_sample_sha256"],
+        "sample_sha256": cfg["outcomes"]["circuit_failure"]["adjudication_sample_sha256"], "reader": READER,
         "sample_size": N_SAMPLE, "practice_size": O["adjudication_practice_per_stratum"] * len(STRATA),
         "verdicts": O["adjudication_verdicts"], "port": O["adjudication_port"]}
 
@@ -435,7 +484,7 @@ def interpreter(version):
 @pytest.mark.parametrize("version", [None, "3.9"])
 def test_an_unpacked_package_serves_and_saves_on_its_own(built, tmp_path, version):
     con, cfg, _ = built
-    package = export(con, cfg, tmp_path / "export" / "adjudication")
+    package = export(con, cfg, tmp_path / "export" / "adjudication", READER)
     unpacked = tmp_path / "adjudicator"
     with zipfile.ZipFile(package) as z:
         z.extractall(unpacked)
@@ -448,7 +497,7 @@ def test_an_unpacked_package_serves_and_saves_on_its_own(built, tmp_path, versio
 
 def test_unzipping_a_newer_package_keeps_the_answers(built, tmp_path):
     con, cfg, _ = built
-    package = export(con, cfg, tmp_path / "export" / "adjudication")
+    package = export(con, cfg, tmp_path / "export" / "adjudication", READER)
     folder = tmp_path / "adjudicator"
     with zipfile.ZipFile(package) as z:
         z.extractall(folder)

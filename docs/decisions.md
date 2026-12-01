@@ -2,6 +2,93 @@
 
 Every judgment call, with its date (plan Part 14). Newest first.
 
+## 2026-12-01 — Two readers split the sample
+
+**Context.** Three clinical co-investigators joined on 2026-12-01, all
+residents at Lexington Medical Center. The residency program asked that the
+review be shared rather than carried by one person. Which person holds
+which role is recorded here once assigned. The registration is not yet
+submitted, so this is protocol, not a deviation.
+
+**Decision.**
+
+- Readers `a` and `b` (`adjudication_readers.split`) split the 150
+  circuits. A patient's circuits all go to one reader. Patients are grouped
+  by the strata of their circuits and dealt out in turn within each group,
+  each group starting with the reader who has fewer circuits so far, so
+  each stratum splits within the largest number of circuits one patient
+  has.
+- Reader `c` (`overlap`) reads `overlap_fraction` (0.2) of each stratum
+  again, 8, 5, 9 and 8 circuits, 30 in all, dealt between `a`'s and `b`'s
+  circuits the same way and drawn at random within each.
+- The reference verdict for each circuit is its split reader's. The kill
+  rule reads the frame-weighted κ of the primary label against those 150
+  verdicts. This replaces "the primary adjudicator's verdicts on all 150"
+  in "Kappa rules for adjudication"; its other rules stand.
+- Reader `c`'s verdicts decide nothing and never replace a split reader's.
+  Reported: the frame-weighted κ between `c` and the split reader on the
+  overlap, with the patient-clustered bootstrap CI, and the primary
+  label's κ for `a` and `b` separately. Disagreements are not
+  re-adjudicated.
+- Each reader gets their own package, numbered 1 to their own count in the
+  sample's shuffled order. The file they send back names the reader, and
+  `adjudication_assignment` maps (reader, `review_order`) to the circuit.
+- Readers do not discuss individual circuits with each other until all
+  three have sent their verdicts.
+
+**Drawn 2026-12-01**, before any model was fit and before roles went to
+people, by `crrt.adjudication` (stage 3b) on MIMIC-IV 3.1, with the
+generator that drew the sample, after the practice circuits. The sample
+fingerprint still matches.
+
+| Reader | `clotted` | `clots_increasing` | `undocumented` | `other_non_event` | Circuits | Patients |
+|---|--:|--:|--:|--:|--:|--:|
+| a | 19 | 13 | 23 | 21 | 76 | 69 |
+| b | 21 | 12 | 22 | 19 | 74 | 68 |
+| c | | | | | 30 | 30 |
+
+Reader `c`'s 30 are 15 of `a`'s and 15 of `b`'s. No patient is split
+between `a` and `b`. Fingerprint (SHA-256 of each reader's
+`review_order,stay_id,circuit_start` lines):
+`44acf0570358b54e84515c641dd1ca111664d741c32725408d65a7f27269a36d`.
+
+**Why.**
+
+- κ measures agreement between the algorithm's label and a clinician. It
+  needs each circuit read once, not every circuit read by the same person.
+  Splitting halves the load.
+- Balanced within strata so that neither reader gets most of the hard
+  `undocumented` ends, where a difference between readers would land on
+  one stratum's estimate.
+- By patient so that the rater stays inside the patient cluster the
+  bootstrap resamples.
+- The cost: the reference is two raters instead of one. If they judge
+  differently, that adds noise to a κ expected near 0.64 against a 0.6
+  threshold ("Adjudication sample"). The overlap and the per-reader κ
+  measure that noise and report it.
+- Re-reading only the circuits where a reader and the algorithm disagree
+  (discrepant analysis) biases κ upward, so `c` reads a random stratified
+  subset instead.
+- 30 circuits is enough to report agreement with a CI. That κ decides
+  nothing, so its width does not gate the study, and `c` keeps time for
+  the plausibility review.
+
+**When.** Roles go to people once each co-investigator has said how much
+ICU and CRRT experience they have; the most experienced leans to `a` or
+`b`. No package is handed over before that reader's credential and signed
+DUA are confirmed (2026-10-04, "Hand the pages to a credentialed
+adjudicator").
+
+**Where it applies.** Plan Parts 5.1 and 13. `config/config.yaml →
+outcomes.circuit_failure.adjudication_readers`,
+`adjudication_assignment_sha256`. `crrt.adjudication`,
+`crrt.adjudication_viewer`, `crrt.adjudication_app`,
+`crrt.adjudication_setup`, `adjudicate.sh`, `adjudicate.bat`,
+`docs/adjudication_guide.md`, `docs/data_dictionary.md`,
+`BEFORE_OSF_CHECKLIST.md` §5. Amends "Kappa rules for adjudication" (whose
+verdicts the kill rule reads) and "Adjudication sample" (the second
+adjudicator's subset).
+
 ## 2026-11-29 — Circuit-failure rows
 
 **Context.** A read-only audit of `src/`, `sql/` and `tests/` on 2026-11-16
@@ -1952,6 +2039,9 @@ paths.adjudication_dir`, `paths.mimic_url`,
 
 ## 2026-10-04 — Kappa rules for adjudication
 
+*Amended 2026-12-01 by "Two readers split the sample": the kill rule reads
+the two split readers' verdicts, one per circuit, not one adjudicator's.*
+
 **Decision.** This settles the three questions left open by "Adjudication
 sample".
 
@@ -2011,6 +2101,9 @@ outcomes.circuit_failure.adjudication_min_kappa`. `BEFORE_OSF_CHECKLIST.md`
 §5.
 
 ## 2026-10-04 — Adjudication sample
+
+*Amended 2026-12-01 by "Two readers split the sample": two readers split
+the sample and a third reads a stratified fifth of it again.*
 
 **Decision.** The ~150 circuits for label adjudication (Part 5.1 step 4)
 are a stratified sample by `termination_class`, not a simple random one.

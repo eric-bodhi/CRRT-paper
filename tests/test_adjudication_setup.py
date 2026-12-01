@@ -107,15 +107,15 @@ def test_a_wrong_password_says_so(physionet, tmp_path):
 
 def test_the_windows_launcher_names_the_home_folder_by_variable():
     home = Path("C:/Users/José")
-    name, text = launcher("win32", home / "crrt", str(home / ".local/bin/uv.exe"), home)
+    name, text = launcher("win32", home / "crrt", str(home / ".local/bin/uv.exe"), home, "a")
     assert name == "Adjudicate.bat" and text.endswith("pause\r\n")
     assert "%USERPROFILE%" in text and "José" not in text
-    assert "crrt.adjudication_viewer serve" in text
+    assert "crrt.adjudication_viewer serve a\r\n" in text
 
 
 @pytest.mark.parametrize("platform, name", [("darwin", "Adjudicate.command"), ("linux", "Adjudicate.desktop")])
 def test_the_mac_and_linux_launchers_run_the_app_from_the_repo(platform, name):
     repo, uv = Path("/Users/ana/crrt"), "/Users/ana/.local/bin/uv"
-    got, text = launcher(platform, repo, uv, Path("/Users/ana"))
-    assert got == name and str(repo) in text and f'"{uv}" run python -m crrt.adjudication_viewer serve' in text
+    got, text = launcher(platform, repo, uv, Path("/Users/ana"), "a")
+    assert got == name and str(repo) in text and f'"{uv}" run python -m crrt.adjudication_viewer serve a\n' in text
 

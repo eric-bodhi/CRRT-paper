@@ -43,9 +43,10 @@ uv run python -m crrt.circuits
 uv run python -m crrt.cohort
 
 # 3b. Label adjudication sample (Part 5.1 step 4): stratified by how each
-#     circuit ended, drawn with the fixed seed -> table adjudication_sample.
-#     Frozen before any model is fit; prints aggregate counts and the
-#     sample's fingerprint, which must match docs/decisions.md.
+#     circuit ended, drawn with the fixed seed -> table adjudication_sample,
+#     and who reads each circuit -> table adjudication_assignment.
+#     Frozen before any model is fit; prints aggregate counts and both
+#     fingerprints, which must match docs/decisions.md.
 uv run python -m crrt.adjudication
 
 # 4. Outcome labels (Parts 5, 6.1-6.3): one row per circuit per prediction

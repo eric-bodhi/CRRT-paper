@@ -2,8 +2,12 @@
 their own MIMIC-IV download (Part 5.1 step 4). Read
 docs/adjudication_guide.md first.
 
-  adjudicate.bat (Windows) or ./adjudicate.sh (Mac, Linux), which run
-  uv run python -m crrt.adjudication_setup
+  adjudicate.bat READER (Windows) or ./adjudicate.sh READER (Mac, Linux),
+  which run uv run python -m crrt.adjudication_setup READER
+
+READER is the role this computer's adjudicator holds in
+`adjudication_readers` (docs/decisions.md 2026-12-01, "Two readers split
+the sample"); only that reader's pages are built.
 
 This is the fallback. The usual way needs none of it: a team member exports
 the pages as a package that runs on Python alone (docs/decisions.md
@@ -20,9 +24,9 @@ blocks. In order:
    PhysioNet's SHA256SUMS.txt; a stopped download carries on from its
    `.part` file when setup is run again.
 3. Runs the stages the sample needs: the database (only if there is none),
-   circuits, cohort, the frozen sample, then the pages, which refuse a
-   sample whose fingerprint is not the frozen one.
-4. Writes the launcher, which runs `crrt.adjudication_viewer serve`.
+   circuits, cohort, the frozen sample, then READER's pages, which refuse
+   a sample or assignment whose fingerprint is not the frozen one.
+4. Writes the launcher, which runs `crrt.adjudication_viewer serve READER`.
 """
 
 import base64
@@ -135,7 +139,7 @@ def run(*args: str) -> None:
                          "Send that text, and nothing from any page, to the study team.")
 
 
-def stages(cfg: dict) -> None:
+def stages(cfg: dict, reader: str) -> None:
     # Build the database only if there is none. Rebuilding recreates it from
     # scratch, which would delete every later stage's tables on a machine
     # that also runs run_all.sh.
@@ -143,7 +147,7 @@ def stages(cfg: dict) -> None:
         run("crrt.build_db")
     for module in ("crrt.circuits", "crrt.cohort", "crrt.adjudication"):
         run(module)
-    run("crrt.adjudication_viewer", "build")
+    run("crrt.adjudication_viewer", "build", reader)
 
 
 def desktop() -> Path:
@@ -157,9 +161,9 @@ def desktop() -> Path:
     return Path.home() / "Desktop"
 
 
-def launcher(platform: str, repo: Path, uv: str, home: Path) -> tuple[str, str]:
+def launcher(platform: str, repo: Path, uv: str, home: Path, reader: str) -> tuple[str, str]:
     """(file name, contents) of the double-click launcher for `platform`."""
-    serve = "run python -m crrt.adjudication_viewer serve"
+    serve = f"run python -m crrt.adjudication_viewer serve {reader}"
     if platform == "win32":
         # cmd reads a .bat in the console's legacy code page, so a home
         # folder named with accents would break it: name it %USERPROFILE%.
@@ -174,14 +178,14 @@ def launcher(platform: str, repo: Path, uv: str, home: Path) -> tuple[str, str]:
                                   f'Path={repo}\nExec="{uv}" {serve}\nTerminal=true\n')
 
 
-def place_launcher(repo: Path) -> Path:
+def place_launcher(repo: Path, reader: str) -> Path:
     uv = os.environ.get("UV") or shutil.which("uv")
     if not uv:
         raise SystemExit("uv was not found. Install it (docs/adjudication_guide.md), then run setup again.")
     folder = desktop()
     if not folder.is_dir():
         folder = repo
-    name, text = launcher(sys.platform, repo, uv, Path.home())
+    name, text = launcher(sys.platform, repo, uv, Path.home(), reader)
     path = folder / name
     path.write_text(text, newline="")
     if sys.platform != "win32":
@@ -192,13 +196,19 @@ def place_launcher(repo: Path) -> Path:
 def main() -> None:
     cfg = config.load()
     repo = config.REPO_ROOT
+    roles = cfg["outcomes"]["circuit_failure"]["adjudication_readers"]
+    readers = [*roles["split"], roles["overlap"]]
+    if len(sys.argv) != 2 or sys.argv[1] not in readers:
+        raise SystemExit(f"Name the reader this computer is for, one of: {', '.join(readers)}. "
+                         "Ask the study team which.")
+    reader = sys.argv[1]
     if synced(repo):
         raise SystemExit(f"This folder is inside a cloud-synced folder:\n  {repo}\n"
                          "MIMIC-IV must never be synced to a cloud (PhysioNet DUA). Move the folder "
                          f"somewhere that is not synced, such as {Path.home() / 'crrt'}, and run setup again.")
     download(cfg)
-    stages(cfg)
-    path = place_launcher(repo)
+    stages(cfg, reader)
+    path = place_launcher(repo, reader)
     where = "on the desktop" if path.parent != repo else f"in {repo}"
     print(f"\nSetup done. To adjudicate, double-click Adjudicate {where}.")
 

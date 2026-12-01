@@ -8,8 +8,9 @@ fixed.
 
 ## What you are asked
 
-For each of 150 CRRT circuits in MIMIC-IV, read the chart around the moment
-the circuit stopped and decide **why it stopped**. You see the circuit as
+For each CRRT circuit in your set, from MIMIC-IV, read the chart around
+the moment the circuit stopped and decide **why it stopped**. The list
+page shows how many circuits your set has. You see the circuit as
 charted: System Integrity entries, the filter change reason, CRRT mode,
 blood flow, pressures, fluid rates, citrate, heparin and calcium, plus death
 or ICU discharge shortly after.
@@ -49,7 +50,7 @@ decides it.
 6. **Stop whenever you like.** Close the browser and the small window. Every
    answer is already saved. Next time, double-click **Adjudicate** again and
    your answers are still there.
-7. **Finish.** When all 150 have an answer, the list page says **All done**
+7. **Finish.** When every circuit has an answer, the list page says **All done**
    and names one file. Click **Show me the file**, then email that one file
    to the study team. It holds only the circuit numbers and your answers.
 
@@ -79,8 +80,8 @@ session with the team. Practice answers are never counted or sent.
   The buttons write it.
 - Your notes stay on this computer, because a note can quote a charted
   value. The file you send holds only the circuit number and your answer.
-- Do not discuss individual circuits with the team until your verdicts are
-  sent. After that, discuss them only with credentialed team members.
+- Do not discuss individual circuits with the team, or with the other
+  readers, until all the readers' verdicts are sent. After that, discuss them only with credentialed team members.
 - Do not move the study folder into OneDrive, Dropbox, iCloud or Google
   Drive.
 
@@ -100,10 +101,15 @@ alone").
   the MIMIC-IV files. The pages may go only to someone who has both
   (`docs/decisions.md` 2026-10-04, "Hand the pages to a credentialed
   adjudicator").
+- Find which reader this person is (`a`, `b` or `c`; `docs/decisions.md`
+  2026-12-01, "Two readers split the sample"). Each reader gets their own
+  package, with only their circuits.
 - On your own credentialed machine, run
-  `uv run python -m crrt.adjudication_viewer export`. It rebuilds the pages,
-  checks that the sample is the frozen one, and writes
-  `data/adjudication_pages_<sample>.zip`, about 14 MB. Inside are the pages,
+  `uv run python -m crrt.adjudication_viewer export <reader>`. It rebuilds
+  that reader's pages, checks that the sample and the assignment are the
+  frozen ones, and writes
+  `data/adjudication/adjudication_pages_<sample>_<reader>.zip`, under
+  14 MB. Inside are the pages,
   the app, its launchers and a Python for Windows, and no answer sheet:
   your own clicks and notes are never in it. The app makes empty sheets the
   first time it starts. The first export downloads that Python from
@@ -141,7 +147,8 @@ has no answer sheets in it.
 
 **Building the pages on this computer instead.** If there is no package,
 this repository can build the pages from the adjudicator's own MIMIC-IV
-download: run `adjudicate.bat` or `./adjudicate.sh`, and the adjudicator
+download: run `adjudicate.bat <reader>` or `./adjudicate.sh <reader>`, and
+the adjudicator
 types their own PhysioNet login. It needs uv, so it does not work under
 Windows' Smart App Control. It takes hours and at least 35 GB.
 
