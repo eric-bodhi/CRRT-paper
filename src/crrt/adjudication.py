@@ -17,6 +17,15 @@ proves it. A different fingerprint means the sample moved and must be logged.
 the sample from what it left, for the calibration session; their verdicts
 are never counted.
 
+`adjudication_assignment` says who reads which circuit (docs/decisions.md
+2026-12-01, "Two readers split the sample"). The sample is split between
+the two `split` readers, a patient's circuits all to one reader, each
+stratum about evenly. The `overlap` reader reads `overlap_fraction` of each
+stratum again, about half from each split reader's circuits, for agreement
+between clinicians. It is drawn by the same generator after the practice
+circuits, so neither the sample nor the practice set moves, and has its own
+fingerprint.
+
 `review_order` shuffles the strata together, so a circuit's position does
 not reveal its stratum. `stratum` and `termination_class` are for the
 analysis only; nothing shown to the adjudicator may include them. `weight`
@@ -30,6 +39,7 @@ Usage: uv run python -m crrt.adjudication
 """
 
 import hashlib
+from collections import defaultdict
 from typing import Any
 
 import duckdb
@@ -97,6 +107,76 @@ def draw(con: duckdb.DuckDBPyConnection, cfg: dict[str, Any]) -> None:
         "FROM adjudication_practice_drawn AS d JOIN crrt_circuits AS c USING (circuit_id) "
         "ORDER BY d.practice_order"
     )
+    assign(con, cfg, rng)
+
+
+def assign(con: duckdb.DuckDBPyConnection, cfg: dict[str, Any], rng: np.random.Generator) -> None:
+    """Build `adjudication_assignment` from `adjudication_sample`: one row
+    per circuit a reader reads, `review_order` 1 to that reader's count, in
+    the sample's own (shuffled) order."""
+    readers = cfg["outcomes"]["circuit_failure"]["adjudication_readers"]
+    split = readers["split"]
+    sample = con.execute("SELECT review_order, subject_id, stratum FROM adjudication_sample "
+                         "ORDER BY review_order").fetchall()
+
+    # A patient's circuits go to one reader. Patients are grouped by the
+    # strata of their circuits and dealt out in turn within each group, each
+    # group starting with the reader who has fewer circuits so far, so every
+    # stratum and the totals split about evenly.
+    by_patient: dict[int, list[tuple[int, str]]] = defaultdict(list)
+    for order, subject, stratum in sample:
+        by_patient[subject].append((order, stratum))
+    groups: dict[tuple, list[int]] = defaultdict(list)
+    for subject, circuits in sorted(by_patient.items()):
+        groups[tuple(sorted(s for _, s in circuits))].append(subject)
+    reader_of: dict[int, str] = {}
+    load = dict.fromkeys(split, 0)
+    for key in sorted(groups):
+        turn = sorted(split, key=lambda r: (load[r], split.index(r)))
+        for i, j in enumerate(rng.permutation(len(groups[key]))):
+            for order, _ in by_patient[groups[key][j]]:
+                reader_of[order] = turn[i % len(turn)]
+                load[turn[i % len(turn)]] += 1
+
+    # The overlap: overlap_fraction of each stratum, dealt between the split
+    # readers' circuits the same way, then drawn at random within each.
+    overlap: list[int] = []
+    taken = dict.fromkeys(split, 0)
+    for name in cfg["outcomes"]["circuit_failure"]["adjudication_strata"]:
+        in_stratum = [o for o, _, s in sample if s == name]
+        k = round(len(in_stratum) * readers["overlap_fraction"])
+        turn = sorted(split, key=lambda r: (taken[r], split.index(r)))
+        for i, r in enumerate(turn):
+            n = k // len(turn) + (i < k % len(turn))
+            pool = [o for o in in_stratum if reader_of[o] == r]
+            overlap += [int(o) for o in rng.choice(pool, size=n, replace=False)]
+            taken[r] += n
+
+    rows = [(r, o) for o, r in reader_of.items()] + [(readers["overlap"], o) for o in overlap]
+    con.execute("CREATE OR REPLACE TEMP TABLE adjudication_readers_drawn "
+                "(reader VARCHAR, sample_order INTEGER)")
+    con.executemany("INSERT INTO adjudication_readers_drawn VALUES (?, ?)", rows)
+    con.execute(
+        "CREATE OR REPLACE TABLE adjudication_assignment AS "
+        "SELECT d.reader, "
+        "       row_number() OVER (PARTITION BY d.reader ORDER BY d.sample_order)::INTEGER AS review_order, "
+        "       d.sample_order, s.circuit_id, s.stay_id, s.circuit_start, s.stratum "
+        "FROM adjudication_readers_drawn AS d "
+        "JOIN adjudication_sample AS s ON s.review_order = d.sample_order "
+        "ORDER BY d.reader, review_order"
+    )
+
+
+def assignment_fingerprint(con: duckdb.DuckDBPyConnection) -> str:
+    """SHA-256 over each reader's (review_order, stay_id, circuit_start), in a
+    fixed order. It covers the order too, because a returned verdict names
+    its circuit by the reader's review_order."""
+    rows = con.execute(
+        "SELECT reader, review_order, stay_id, circuit_start FROM adjudication_assignment "
+        "ORDER BY reader, review_order"
+    ).fetchall()
+    text = "\n".join(f"{r},{o},{stay},{start.isoformat()}" for r, o, stay, start in rows)
+    return hashlib.sha256(text.encode()).hexdigest()
 
 
 def fingerprint(con: duckdb.DuckDBPyConnection, table: str = "adjudication_sample") -> str:
@@ -131,6 +211,23 @@ def summarize(con: duckdb.DuckDBPyConnection, cfg: dict[str, Any]) -> None:
           "cohort changed. Log it as a deviation before adjudicating.")
     print(f"practice circuits: {count(con.execute('SELECT count(*) FROM adjudication_practice').fetchone()[0], small)}, "
           f"fingerprint {fingerprint(con, 'adjudication_practice')}")
+
+    strata = list(cfg["outcomes"]["circuit_failure"]["adjudication_strata"])
+    cells = dict(((r, s), n) for r, s, n in con.execute(
+        "SELECT reader, stratum, count(*) FROM adjudication_assignment GROUP BY ALL").fetchall())
+    readers = sorted({r for r, _ in cells})
+    print(f"\n{'reader':8s}" + "".join(f" {s:>18s}" for s in strata) + f" {'total':>6s} {'patients':>9s}")
+    for r in readers:
+        total, patients = con.execute(
+            "SELECT count(*), count(DISTINCT s.subject_id) FROM adjudication_assignment AS a "
+            "JOIN adjudication_sample AS s USING (circuit_id) WHERE a.reader = ?", [r]).fetchone()
+        print(f"{r:8s}" + "".join(f" {count(cells.get((r, s), 0), small):>18s}" for s in strata)
+              + f" {count(total, small):>6s} {count(patients, small):>9s}")
+    sha = assignment_fingerprint(con)
+    frozen = cfg["outcomes"]["circuit_failure"]["adjudication_assignment_sha256"]
+    print(f"assignment fingerprint: {sha}")
+    print("matches the frozen assignment" if sha == frozen else
+          "DOES NOT MATCH the frozen assignment in the config. Log it as a deviation before adjudicating.")
 
 
 def main() -> None:

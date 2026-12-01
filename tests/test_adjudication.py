@@ -11,13 +11,14 @@ from datetime import datetime, timedelta
 import pytest
 
 from crrt import config
-from crrt.adjudication import draw, fingerprint
+from crrt.adjudication import assignment_fingerprint, draw, fingerprint
 
 duckdb = pytest.importorskip("duckdb")
 
 CFG = config.load()
 O = CFG["outcomes"]["circuit_failure"]
 STRATA = O["adjudication_strata"]
+READERS = O["adjudication_readers"]
 DEATH = O["death_classes"]
 ORIGIN = datetime(2150, 1, 1)
 SPARE = 5
@@ -138,3 +139,74 @@ def test_drawing_practice_circuits_does_not_move_the_sample(drawn):
     other = world()
     draw(other, cfg)
     assert sample(other) == sample(drawn)
+
+
+# ── Readers ───────────────────────────────────────────────────────────────
+
+
+def assignment(con) -> list[dict]:
+    cur = con.execute("SELECT a.*, s.subject_id FROM adjudication_assignment AS a "
+                      "JOIN adjudication_sample AS s USING (circuit_id) ORDER BY reader, review_order")
+    names = [d[0] for d in cur.description]
+    return [dict(zip(names, r)) for r in cur.fetchall()]
+
+
+def test_every_sampled_circuit_has_exactly_one_split_reader(drawn):
+    split = [r for r in assignment(drawn) if r["reader"] in READERS["split"]]
+    assert sorted(r["circuit_id"] for r in split) == sorted(r["circuit_id"] for r in sample(drawn))
+
+
+def test_a_patients_circuits_all_go_to_one_split_reader(drawn):
+    readers = {}
+    for r in assignment(drawn):
+        if r["reader"] in READERS["split"]:
+            readers.setdefault(r["subject_id"], set()).add(r["reader"])
+    assert all(len(v) == 1 for v in readers.values())
+    assert any(len([r for r in sample(drawn) if r["subject_id"] == s]) > 1 for s in readers)
+
+
+def test_split_readers_share_each_stratum_about_evenly(drawn):
+    """Within the largest number of circuits one patient has (two here)."""
+    rows = assignment(drawn)
+    a, b = READERS["split"]
+    for name in STRATA:
+        n = {r: sum(x["reader"] == r and x["stratum"] == name for x in rows) for r in (a, b)}
+        assert abs(n[a] - n[b]) <= 2, name
+    assert abs(sum(x["reader"] == a for x in rows) - sum(x["reader"] == b for x in rows)) <= 2
+
+
+def test_the_overlap_is_a_fraction_of_each_stratum_from_both_split_readers(drawn):
+    rows = assignment(drawn)
+    first = {x["circuit_id"]: x["reader"] for x in rows if x["reader"] in READERS["split"]}
+    overlap = [x for x in rows if x["reader"] == READERS["overlap"]]
+    assert len({x["circuit_id"] for x in overlap}) == len(overlap)
+    for name, s in STRATA.items():
+        assert sum(x["stratum"] == name for x in overlap) == round(s["circuits"] * READERS["overlap_fraction"])
+    a, b = READERS["split"]
+    from_a = sum(first[x["circuit_id"]] == a for x in overlap)
+    assert abs(from_a - (len(overlap) - from_a)) <= 1
+
+
+def test_each_reader_reads_in_the_sample_order_numbered_from_one(drawn):
+    rows = assignment(drawn)
+    for reader in {x["reader"] for x in rows}:
+        mine = [x for x in rows if x["reader"] == reader]
+        assert [x["review_order"] for x in mine] == list(range(1, len(mine) + 1))
+        assert [x["sample_order"] for x in mine] == sorted(x["sample_order"] for x in mine)
+
+
+def test_the_same_seed_draws_the_same_assignment():
+    a, b = world(), world()
+    draw(a, CFG)
+    draw(b, CFG)
+    assert assignment_fingerprint(a) == assignment_fingerprint(b)
+
+
+def test_assigning_readers_does_not_move_the_sample_or_the_practice(drawn):
+    cfg = copy.deepcopy(CFG)
+    cfg["outcomes"]["circuit_failure"]["adjudication_readers"]["overlap_fraction"] /= 2
+    other = world()
+    draw(other, cfg)
+    assert sample(other) == sample(drawn)
+    assert fingerprint(other, "adjudication_practice") == fingerprint(drawn, "adjudication_practice")
+    assert assignment_fingerprint(other) != assignment_fingerprint(drawn)

@@ -209,6 +209,36 @@ are `practice_order` (1 to its size, strata mixed), `circuit_id`,
 `subject_id`, `stay_id`, `circuit_start`, `circuit_end`, `stratum` and
 `termination_class`, as above. Their verdicts are never counted.
 
+## `adjudication_assignment`
+
+Who reads which sampled circuit: one row per circuit per reader. Built by
+the same stage, with the same generator, after the practice circuits.
+Decision: `docs/decisions.md` 2026-12-01, "Two readers split the sample".
+Never committed; its fingerprint is recorded.
+
+**Sources.** `adjudication_sample`;
+`outcomes.circuit_failure.adjudication_readers`; `reproducibility.random_seed`.
+
+**Cleaning rules.**
+
+- Every sampled circuit has exactly one `split` reader, and all of a
+  patient's circuits have the same one. Patients are grouped by the strata
+  of their circuits and dealt out in turn within each group, each group
+  starting with the reader who has fewer circuits so far.
+- The `overlap` reader gets `round(overlap_fraction × circuits)` of each
+  stratum, dealt between the split readers' circuits the same way and
+  drawn at random within each.
+- The fingerprint is a SHA-256 over the `reader,review_order,stay_id,circuit_start`
+  lines, sorted by reader and `review_order`.
+
+| Column | Type / unit | Definition |
+|---|---|---|
+| `reader` | text | A role in `adjudication_readers`. |
+| `review_order` | integer | 1 to the reader's count, in `sample_order`. The circuit's number in that reader's package and verdict sheet. |
+| `sample_order` | integer | The circuit's `review_order` in `adjudication_sample`. |
+| `circuit_id`, `stay_id`, `circuit_start` | as in `crrt_circuits` | The circuit. |
+| `stratum` | text | As in `adjudication_sample`. **Never shown to the adjudicator.** |
+
 ## Verdict sheets
 
 The adjudicator's verdicts, in `paths.adjudication_dir` on the
@@ -220,7 +250,7 @@ a note is changed. Never committed. Decision: `docs/decisions.md`
 
 | File | Key column | Rows |
 |---|---|---|
-| `verdicts.csv` | `review_order` | One per `adjudication_sample` circuit. |
+| `verdicts.csv` | `review_order` | One per circuit the reader reads, numbered as in their `adjudication_assignment` rows. |
 | `practice_verdicts.csv` | `practice_order` | One per `adjudication_practice` circuit. Never counted, never sent. |
 
 | Column | Type / unit | Definition |
@@ -229,17 +259,21 @@ a note is changed. Never committed. Decision: `docs/decisions.md`
 | `note` | free text | Optional. Stays on the adjudicator's machine, because a note can quote a charted value. |
 
 Once every `verdicts.csv` row has a verdict,
-`verdicts_send_<first 12 of adjudication_sample_sha256>.csv` is written with
-`review_order` and `verdict` only. It is the one file sent back.
+`verdicts_send_<first 12 of adjudication_sample_sha256>_<reader>.csv` is
+written with `review_order` and `verdict` only. It is the one file sent
+back; joined to `adjudication_assignment` on (reader, `review_order`), it
+names the circuit.
 
 `uv run python -m crrt.adjudication_viewer export` packs the pages, the
-app and a Python for Windows into `adjudication_pages_<first 12 of adjudication_sample_sha256>.zip`,
-for handing to the adjudicator (`docs/decisions.md` 2026-10-04, "Hand the
+app and a Python for Windows into one
+`adjudication_pages_<first 12 of adjudication_sample_sha256>_<reader>.zip` per
+reader, holding only that reader's circuits, for handing to that reader (`docs/decisions.md` 2026-10-04, "Hand the
 pages to a credentialed adjudicator" and "The package runs on Python
 alone"). It carries no sheet, so no machine's verdicts or notes go in it,
 and a newer package unzipped over the folder never overwrites the answers.
 The app (`crrt.adjudication_app`) creates any missing sheet empty, from
-`sample_size` and `practice_size` in the package's `manifest.json`.
+`sample_size` and `practice_size` in the package's `manifest.json`,
+which also names the `reader`.
 
 ## `circuit_failure_labels`
 

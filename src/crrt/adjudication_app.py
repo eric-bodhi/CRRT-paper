@@ -62,7 +62,7 @@ def synced(path: Path) -> bool:
 
 def settings(out: Path) -> dict[str, Any]:
     """The manifest `crrt.adjudication_viewer build` wrote from the config:
-    sample_sha256, sample_size, practice_size, verdicts, port."""
+    sample_sha256, reader, sample_size, practice_size, verdicts, port."""
     return json.loads((out / MANIFEST).read_text(encoding="utf-8"))
 
 
@@ -102,8 +102,9 @@ def ensure_sheets(s: dict[str, Any], out: Path) -> None:
 
 
 def send_file(s: dict[str, Any], out: Path) -> Path:
-    """The one file that goes back to the team."""
-    return out / f"verdicts_send_{s['sample_sha256'][:12]}.csv"
+    """The one file that goes back to the team. It names the reader, whose
+    review_order its rows are."""
+    return out / f"verdicts_send_{s['sample_sha256'][:12]}_{s['reader']}.csv"
 
 
 def check(s: dict[str, Any], out: Path) -> Path | None:

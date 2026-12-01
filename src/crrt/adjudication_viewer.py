@@ -5,25 +5,30 @@ builds and exports them, and the adjudicator, who holds their own
 credential, gets them in person on an encrypted drive (docs/decisions.md
 2026-10-04, "Hand the pages to a credentialed adjudicator"; before that,
 "Adjudication viewer"). Everything is written under
-`paths.adjudication_dir`, inside the gitignored data/.
+`paths.adjudication_dir`, inside the gitignored data/, one folder per
+reader: each reader gets only the circuits `adjudication_assignment` gives
+them (docs/decisions.md 2026-12-01, "Two readers split the sample").
 
-  uv run python -m crrt.adjudication_viewer build
-      One static HTML page per sampled circuit, in `review_order`, plus the
-      practice circuits and two verdict sheets (verdicts.csv,
-      practice_verdicts.csv). Refuses to run unless the sample matches
-      `adjudication_sample_sha256`. An existing sheet is never overwritten.
-      Also writes what makes the folder run on its own: crrt.adjudication_app,
-      its manifest.json, a launcher per platform and the guide.
-  uv run python -m crrt.adjudication_viewer export
-      Build, then pack that folder, without its verdict sheets, into
-      adjudication_pages_<sample>.zip, for handing to a credentialed
-      adjudicator in person (docs/decisions.md 2026-10-04, "Hand the pages
-      to a credentialed adjudicator"). This machine's verdicts and notes
-      are never in it.
-  uv run python -m crrt.adjudication_viewer serve | check
-      crrt.adjudication_app on this machine's pages: serve them and save each
-      verdict click, or validate verdicts.csv and, once it is complete,
-      write the file to send back.
+  uv run python -m crrt.adjudication_viewer build [READER]
+      Into <adjudication_dir>/<reader>, for READER or every reader: one
+      static HTML page per circuit the reader reads, in their
+      `review_order`, plus the practice circuits and two verdict sheets
+      (verdicts.csv, practice_verdicts.csv). Refuses to run unless the
+      sample matches `adjudication_sample_sha256` and the assignment
+      `adjudication_assignment_sha256`. An existing sheet is never
+      overwritten. Also writes what makes the folder run on its own:
+      crrt.adjudication_app, its manifest.json, a launcher per platform and
+      the guide.
+  uv run python -m crrt.adjudication_viewer export [READER]
+      Build, then pack each reader's folder, without its verdict sheets,
+      into adjudication_pages_<sample>_<reader>.zip, for handing to that
+      credentialed reader in person (docs/decisions.md 2026-10-04, "Hand
+      the pages to a credentialed adjudicator"). This machine's verdicts
+      and notes are never in it.
+  uv run python -m crrt.adjudication_viewer serve | check READER
+      crrt.adjudication_app on this machine's pages for READER: serve them
+      and save each verdict click, or validate verdicts.csv and, once it is
+      complete, write the file to send back.
 
 A page shows the circuit as charted, from its start (at most
 `adjudication_view_hours.before_end` back) to `after_end` past its end:
@@ -57,7 +62,7 @@ import duckdb
 
 from crrt import adjudication_app as app
 from crrt import config
-from crrt.adjudication import fingerprint
+from crrt.adjudication import assignment_fingerprint, fingerprint
 
 GUIDE = "Adjudication guide.txt"
 # Double-click launchers for the pages folder, one per platform. On Windows
@@ -281,19 +286,22 @@ def fmt(v: float) -> str:
     return f"{v:.0f}" if abs(v) >= 100 else f"{v:.2f}".rstrip("0").rstrip(".")
 
 
-def gather(con: duckdb.DuckDBPyConnection, cfg: dict[str, Any]) -> list[dict]:
-    """One dict per page, sample then practice, with everything it shows."""
+def gather(con: duckdb.DuckDBPyConnection, cfg: dict[str, Any], reader: str) -> list[dict]:
+    """One dict per page, the reader's circuits then practice, with
+    everything it shows."""
     cf = cfg["outcomes"]["circuit_failure"]
     view = cf["adjudication_view_hours"]
     con.execute(
         "CREATE OR REPLACE TEMP TABLE viewer_windows AS "
-        "SELECT 'sample' AS kind, s.review_order AS n, c.stay_id, c.subject_id, c.hadm_id, "
+        "SELECT 'sample' AS kind, a.review_order AS n, c.stay_id, c.subject_id, c.hadm_id, "
         "       c.circuit_start, c.circuit_end, c.duration_hours "
-        "FROM adjudication_sample AS s JOIN crrt_circuits AS c USING (circuit_id) "
+        "FROM adjudication_assignment AS a JOIN crrt_circuits AS c USING (circuit_id) "
+        "WHERE a.reader = ? "
         "UNION ALL "
         "SELECT 'practice', p.practice_order, c.stay_id, c.subject_id, c.hadm_id, "
         "       c.circuit_start, c.circuit_end, c.duration_hours "
-        "FROM adjudication_practice AS p JOIN crrt_circuits AS c USING (circuit_id)"
+        "FROM adjudication_practice AS p JOIN crrt_circuits AS c USING (circuit_id)",
+        [reader],
     )
     con.execute(
         "CREATE OR REPLACE TEMP TABLE viewer_windows2 AS SELECT *, "
@@ -524,12 +532,23 @@ def index(pages: list[dict], heading: str, note: str, cfg: dict[str, Any]) -> st
     return html_page(heading, body, cfg, list=kind)
 
 
-def build(con: duckdb.DuckDBPyConnection, cfg: dict[str, Any], out: Path) -> None:
-    frozen = cfg["outcomes"]["circuit_failure"]["adjudication_sample_sha256"]
-    if fingerprint(con) != frozen:
+def readers(cfg: dict[str, Any]) -> list[str]:
+    r = cfg["outcomes"]["circuit_failure"]["adjudication_readers"]
+    return [*r["split"], r["overlap"]]
+
+
+def build(con: duckdb.DuckDBPyConnection, cfg: dict[str, Any], out: Path, reader: str) -> None:
+    """`reader`'s pages into `out`."""
+    cf = cfg["outcomes"]["circuit_failure"]
+    if fingerprint(con) != cf["adjudication_sample_sha256"]:
         raise SystemExit("adjudication_sample does not match adjudication_sample_sha256: "
                          "rerun stage 3b and check the circuits and cohort before adjudicating.")
-    pages = gather(con, cfg)
+    if assignment_fingerprint(con) != cf["adjudication_assignment_sha256"]:
+        raise SystemExit("adjudication_assignment does not match adjudication_assignment_sha256: "
+                         "rerun stage 3b and check the readers before adjudicating.")
+    if reader not in readers(cfg):
+        raise SystemExit(f"{reader!r} is not a reader: one of {', '.join(readers(cfg))}")
+    pages = gather(con, cfg, reader)
     sample = [p for p in pages if p["kind"] == "sample"]
     practice = [p for p in pages if p["kind"] == "practice"]
     (out / "practice").mkdir(parents=True, exist_ok=True)
@@ -549,7 +568,7 @@ def build(con: duckdb.DuckDBPyConnection, cfg: dict[str, Any], out: Path) -> Non
         '<a href="../index.html">Back to the circuits to adjudicate</a>.', cfg), encoding="utf-8")
     # The rest of a runnable folder: the app, its settings, the launchers and
     # the guide, so the folder runs anywhere Python does.
-    settings = manifest(cfg, len(practice))
+    settings = manifest(cfg, reader, len(sample), len(practice))
     (out / app.MANIFEST).write_text(json.dumps(settings, indent=2), encoding="utf-8")
     app.ensure_sheets(settings, out)
     shutil.copyfile(app.__file__, out / "adjudication_app.py")
@@ -558,22 +577,23 @@ def build(con: duckdb.DuckDBPyConnection, cfg: dict[str, Any], out: Path) -> Non
         (out / name).write_text(text, encoding="utf-8", newline="")
         if not name.endswith(".bat"):
             (out / name).chmod(0o755)
-    print(f"wrote {len(sample)} circuit pages and {len(practice)} practice pages to {out}")
+    print(f"wrote {len(sample)} circuit pages for reader {reader} and {len(practice)} practice pages to {out}")
     print(f"open them by double-clicking Adjudicate in {out}")
 
 
-def manifest(cfg: dict[str, Any], practice_size: int) -> dict[str, Any]:
+def manifest(cfg: dict[str, Any], reader: str, sample_size: int, practice_size: int) -> dict[str, Any]:
     """The settings the app reads instead of config/config.yaml."""
     cf = cfg["outcomes"]["circuit_failure"]
-    return {"sample_sha256": cf["adjudication_sample_sha256"], "sample_size": sample_size(cfg),
-            "practice_size": practice_size, "verdicts": cf["adjudication_verdicts"],
-            "port": cf["adjudication_port"]}
+    return {"sample_sha256": cf["adjudication_sample_sha256"], "reader": reader,
+            "sample_size": sample_size, "practice_size": practice_size,
+            "verdicts": cf["adjudication_verdicts"], "port": cf["adjudication_port"]}
 
 
-def package_name(cfg: dict[str, Any]) -> str:
-    """The export's file name. It names the sample, so the package cannot be
-    mistaken for one built from another sample."""
-    return f"adjudication_pages_{cfg['outcomes']['circuit_failure']['adjudication_sample_sha256'][:12]}.zip"
+def package_name(cfg: dict[str, Any], reader: str) -> str:
+    """The export's file name. It names the sample and the reader, so the
+    package cannot be mistaken for one built from another sample or handed
+    to the wrong reader."""
+    return f"adjudication_pages_{cfg['outcomes']['circuit_failure']['adjudication_sample_sha256'][:12]}_{reader}.zip"
 
 
 def windows_python(cfg: dict[str, Any], folder: Path) -> Path:
@@ -592,17 +612,17 @@ def windows_python(cfg: dict[str, Any], folder: Path) -> Path:
     return path
 
 
-def export(con: duckdb.DuckDBPyConnection, cfg: dict[str, Any], out: Path) -> Path:
-    """Build the pages, then pack the runnable folder for a credentialed
-    adjudicator (docs/decisions.md 2026-10-04, "Hand the pages to a
+def export(con: duckdb.DuckDBPyConnection, cfg: dict[str, Any], out: Path, reader: str) -> Path:
+    """Build `reader`'s pages, then pack the runnable folder for that
+    credentialed reader (docs/decisions.md 2026-10-04, "Hand the pages to a
     credentialed adjudicator"). The package holds the pages,
     `PACKAGE_FILES` and, under python/, the Windows Python, so a Windows
     adjudicator installs nothing. It holds no verdict sheet: never this machine's
     verdicts or notes, and nothing that could overwrite the adjudicator's
     when a newer package is unzipped over their folder; the app creates the
     sheets empty. It is written next to `out`, inside the gitignored data/."""
-    build(con, cfg, out)
-    package = out.parent / package_name(cfg)
+    build(con, cfg, out, reader)
+    package = out.parent / package_name(cfg, reader)
     with zipfile.ZipFile(package, "w", zipfile.ZIP_DEFLATED) as z:
         for page in sorted(out.rglob("*.html")):
             z.write(page, page.relative_to(out).as_posix())
@@ -611,29 +631,29 @@ def export(con: duckdb.DuckDBPyConnection, cfg: dict[str, Any], out: Path) -> Pa
         with zipfile.ZipFile(windows_python(cfg, out.parent)) as py:
             for member in py.namelist():
                 z.writestr(f"python/{member}", py.read(member))
-    print(f"wrote {package}\nCopy it to an encrypted USB drive and hand it over in person. "
+    print(f"wrote {package}\nCopy it to an encrypted USB drive and hand it to reader {reader} in person. "
           "Never by email, cloud storage or chat (docs/adjudication_guide.md).")
     return package
 
 
-def sample_size(cfg: dict[str, Any]) -> int:
-    return sum(s["circuits"] for s in cfg["outcomes"]["circuit_failure"]["adjudication_strata"].values())
-
-
 def main() -> None:
     cfg = config.load()
-    out = config.path(cfg, "adjudication_dir")
-    command = sys.argv[1] if len(sys.argv) > 1 else ""
-    if command in ("build", "export"):
+    root = config.path(cfg, "adjudication_dir")
+    command, *chosen = sys.argv[1:] or [""]
+    if command in ("build", "export") and len(chosen) <= 1:
         con = duckdb.connect(str(config.path(cfg, "duckdb")), read_only=True)
-        (build if command == "build" else export)(con, cfg, out)
+        for reader in chosen or readers(cfg):
+            (build if command == "build" else export)(con, cfg, root / reader, reader)
         con.close()
-    elif command == "serve":
-        app.serve(out)
-    elif command == "check":
-        app.check(app.settings(out), out)
+    elif command in ("serve", "check") and len(chosen) == 1 and chosen[0] in readers(cfg):
+        out = root / chosen[0]
+        if command == "serve":
+            app.serve(out)
+        else:
+            app.check(app.settings(out), out)
     else:
-        raise SystemExit("usage: python -m crrt.adjudication_viewer build|export|serve|check")
+        raise SystemExit(f"usage: python -m crrt.adjudication_viewer build|export [READER] | serve|check READER\n"
+                         f"readers: {', '.join(readers(cfg))}")
 
 
 if __name__ == "__main__":

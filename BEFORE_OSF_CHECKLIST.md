@@ -88,9 +88,11 @@ This is the claim a reviewer will hold against the registration. Done
       kill rule — κ < 0.6 drops circuit failure to secondary and promotes
       hypophosphatemia (Part 13, week 9). There is no clinical mentor yet,
       so adjudication follows model development (decision 2026-10-04,
-      "Clinical review waits for a clinical mentor"). The registration says
-      so, names the role (clinical co-investigator, to be named), and
-      states the two safeguards:
+      "Clinical review waits for a clinical mentor"). Three clinical
+      co-investigators joined 2026-12-01: two split the sample and a third
+      reads a stratified fifth of it again (decision 2026-12-01, "Two
+      readers split the sample"). The registration says so, names who holds
+      each role once assigned, and states the two safeguards:
   - [ ] the sample is drawn and frozen with the fixed seed before any
         model is fit;
   - [ ] the adjudicator is blinded to model scores and comparator alerts.
@@ -100,11 +102,17 @@ This is the claim a reviewer will hold against the registration. Done
 - [ ] Quote the sample's fingerprint
       (`a1d751af9f20e8cf6579c1ea290f062bd56c0b8ad022dcb18663885dffc99d24`) in
       the registration, and check that stage 3b still prints it.
+- [ ] Quote the reader assignment's fingerprint
+      (`44acf0570358b54e84515c641dd1ca111664d741c32725408d65a7f27269a36d`)
+      the same way. Drawn and frozen 2026-12-01.
 - [x] κ rules (decision 2026-10-04, "Kappa rules for adjudication"). Copy
       them into the registration:
   - the kill rule reads the point estimate of the frame-weighted κ for the
-    primary label, from the primary adjudicator; the CI is reported, and
-    does not decide;
+    primary label, against the two split readers' verdicts, one per
+    circuit; the CI is reported, and does not decide;
+  - κ between the overlap reader and the split reader, and the primary
+    label's κ for each split reader, are reported and decide nothing;
+    disagreements are not re-adjudicated (decision 2026-12-01);
   - an "unclear" verdict counts as not a clot; the unclear share per
     stratum and κ without them are reported as secondary numbers;
   - κ for the sensitivity label, the PPV of `clotted` and the clot share

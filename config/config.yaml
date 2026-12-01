@@ -335,6 +335,22 @@ outcomes:
     # for the calibration session. Their verdicts are never counted. Decided
     # 2026-10-04 (decisions.md, "Adjudication viewer").
     adjudication_practice_per_stratum: 1
+    # Who reads which sampled circuit. The two `split` readers share the
+    # sample, a patient's circuits all to one reader, each stratum about
+    # evenly; their verdicts together are the reference the kill rule reads.
+    # The `overlap` reader reads overlap_fraction of each stratum again,
+    # about half from each split reader, for agreement between clinicians,
+    # which decides nothing. Drawn by the same generator after the practice
+    # circuits, so neither moves. Roles, not names: who holds each is
+    # recorded in decisions.md once assigned. Decided 2026-12-01 (decisions.md, "Two readers split the
+    # sample").
+    adjudication_readers:
+      split: [a, b]
+      overlap: c
+      overlap_fraction: 0.2
+    # The frozen assignment's fingerprint, as for the sample: crrt.adjudication
+    # reports whether a rerun matches it, and the viewer refuses any other.
+    adjudication_assignment_sha256: 44acf0570358b54e84515c641dd1ca111664d741c32725408d65a7f27269a36d
     # What one viewer page shows, in hours around circuit_end: back to the
     # circuit start but no further than before_end (72 h covers the scheduled
     # change interval), and after_end past it, where a new filter, death or
