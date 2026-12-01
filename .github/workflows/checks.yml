@@ -1,0 +1,47 @@
+# Runs on every push to any branch. No job has MIMIC data: tests that need
+# the built database skip, and -rs lists them in the log.
+#
+# Push only, on purpose. A job skipped by an `if:` reports as passed, and
+# main requires these checks, so a pull_request run with skipped copies of
+# them could cover a failed push run. The PR title and body are checked in
+# pr-text.yml instead.
+name: checks
+
+on:
+  push:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  hygiene:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: No data, notebook output or attribution in tracked files
+        run: python3 scripts/check_repo.py files
+      - name: No attribution in commit messages
+        run: python3 scripts/check_repo.py commits HEAD
+
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      # --locked fails if uv.lock no longer matches pyproject.toml.
+      - run: uv sync --locked
+      # The adjudication app must run on a Mac's built-in Python 3.9
+      # (tests/test_adjudication_viewer.py); without it that test skips.
+      - run: uv python install 3.9
+      - name: Lint
+        run: uv run ruff check .
+      - name: Tests
+        run: uv run pytest -rs
