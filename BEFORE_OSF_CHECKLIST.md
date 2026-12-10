@@ -262,6 +262,14 @@ so they close before submission.
       logged.
 - [ ] The event-count kill rule (§5) given its unit.
 - [ ] arXiv 2602.22902 verified and cited in Part 3.1 of the outline.
+- [ ] Circuit audit C1 (2026-12-10): the reused New Filter fixed, the
+      adjudication sample and assignment re-frozen with new fingerprints and
+      logged; or the reason it stays logged.
+- [ ] Circuit audit C2 and C3: the clinical answers on a restart after
+      `Discontinued` and on a clot shared with a short replacement filter,
+      logged with the label or circuit rule they lead to.
+- [ ] Circuit audit C4: whether `death` and `last_of_stay` ignore later
+      circuits and short fragments, decided.
 
 ## After submission
 
