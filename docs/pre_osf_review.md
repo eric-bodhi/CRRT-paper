@@ -1022,3 +1022,190 @@ Output: 590 of 590 columns non-null at some row at or before the cutoff;
 changed: `anticoag_features.calcium_ratio_delta` (5 cells),
 `calcium_ratio_delta_hours` (5), `calcium_ratio_hours_since_last` (2),
 `calcium_ratio_last` (2); no other column.
+
+## Addendum, 2026-12-10: the circuit algorithm
+
+A second read-only pass, on `sql/crrt_circuits.sql` alone, because its
+classes are what the clinical co-investigators will be asked to agree with,
+and because the definition is contribution 2. `crrt_circuits` was rebuilt in
+memory from the repo's own SQL and config, against `data/crrt.duckdb`
+attached read-only. The rebuild matches the stored table exactly: 9,729
+circuits from 17,728 pieces (appendix P). Nothing in the pipeline was
+changed.
+
+The algorithm does what the spec says. Every class rests on documentation,
+never on a pressure, and the first-match-wins order matches
+`docs/data_dictionary.md`. One rule has a bug. Two cases need clinical
+answers. A few rules put a non-event circuit in the wrong non-event class.
+
+### C1. One New Filter entry starts two circuits
+
+A piece that starts after a charting gap counts as a new filter when a New
+Filter entry falls within `circuits.windows_hours.new_filter_at_start` of its
+start, 3 h before to 1 h after (`sql/crrt_circuits.sql:111-116`). Nothing
+checks that the entry belongs to the gap rather than to the piece before.
+When a new filter runs briefly, pauses for more than
+`sessionization.gap_hours` and resumes, the same entry that started the first
+piece also starts the second.
+
+Query P1: 190 circuits are started on a New Filter entry charted at or before
+the previous piece's end and within 1 h of that piece's own start. The
+previous circuit is under 4 h every time, so it is excluded as an artefact.
+179 of the 190 are included circuits. Each starts a median 2.4 h after its
+filter did. Fewer than 10 are in the frozen adjudication sample.
+
+Effect: circuit age is understated by about 2.4 h for 179 circuits, which
+moves warm-up, the 72 h censor, `long_running` and the start of the circuit's
+feature windows. The STROBE count of short circuits holds about 190
+fragments of filters that continue. Fixing it moves `circuit_start` for those
+circuits, which breaks the frozen sample's fingerprint. Before registration
+that is a logged change to the protocol; after, a deviation.
+
+Verified (query P1).
+
+### C2. Filters joined across a "Discontinued"
+
+Pieces are joined onto the same filter after a gap of up to
+`circuits.max_downtime_hours` unless a New Filter, a clot or a documented
+reason says otherwise (`sql/crrt_circuits.sql:160-166`). A `Discontinued` or
+`Recirculating` entry at the end of the earlier piece does not stop a join.
+
+Query P2: about 120 joins follow a `Discontinued` with no `Reinitiated`
+charted at the restart (median gap 2.5 h); 136 follow a `Discontinued` with
+a `Reinitiated`. 923 follow `Recirculating`, which keeps the filter primed, so
+those joins are expected. None of the circuits with an unconfirmed join is in
+the frozen sample.
+
+Effect: if a restart after `Discontinued` usually means a new set that was
+not charted, about 120 circuits span two filters. Their lifespans are too
+long and the first filter's ending is lost. A clinical question:
+"After `Discontinued`, with the machine running again a few hours later (a
+joined gap is over 2 h and up to 6 h) and neither `New Filter` nor
+`Reinitiated` charted, is that the same set or a new one?"
+
+Verified (query P2); the answer is clinical.
+
+### C3. A clot entry shared with a short replacement filter
+
+End windows reach up to 3 h (`Clotted`) and 6 h (reason) past the end, and
+look across the whole stay.
+
+Query P3: 117 `Clotted` entries fall in the end windows of two circuits. In
+every case the second is a circuit under 4 h, excluded from the cohort, so no
+clot counts twice among included circuits. But for 99 included `clotted`
+circuits, holding 420 positive rows, the only clot entry is one of these
+shared entries, so it may document the short replacement filter rather than
+this one. Separately, 93 of the 1,453 included `clotted` circuits that have a
+later circuit are classed only by entries charted after that circuit
+started: 55 by `Clotted` entries that all follow its start, and 38 by a
+225956 `Clotted` reason alone, whose 6 h window reaches into it. In 57 of
+the 93 the entry has the same timestamp as the next circuit's start, which
+reads as the change charted in one go. Only 36 (20 by `Clotted`, 16 by the
+reason alone) were charted after the next filter was running. The groups
+overlap.
+
+Effect: a few percent of the primary events rest on an entry whose filter is
+uncertain. A clinical question: "A filter clots, its replacement fails within
+an hour or two. Is `Clotted` charted for each filter or once for the
+episode?"
+
+Verified (query P3); the answer is clinical.
+
+### C4. Non-event circuits in the wrong non-event class
+
+None of these changes a label, since every class here is a non-event in the
+primary. They change descriptive counts and the adjudication strata.
+
+- `death` takes any circuit that ends up to 12 h before the death
+  (`circuits.windows_hours.death_after_end`). Of included `death` circuits,
+  108 end within 1 h of the death, 605 within 1–6 h and 164 within 6–12 h. 26
+  of the 6–12 h group, and fewer than 10 of the 1–6 h group, are followed by
+  another circuit in the stay, so they did not end at the death (query P4).
+- `last_of_stay` counts circuits under 4 h (`sql/crrt_circuits.sql:229,238`).
+  21 `undocumented` circuits are followed only by such fragments and would
+  be `crrt_ended` without them (query P4).
+- The deciding entry lies only inside the next circuit for 18
+  `procedure_or_line_change` and 16 `stopped_then_restarted` circuits
+  (query P3).
+
+Verified.
+
+### Checked and clean
+
+- Charting after the pump stops: 348 included circuits keep charting more
+  than 1 h after the last blood flow of at least 10 ml/min. Fewer than 10 of
+  them have a `Clotted` missed by the end window, and fewer than 10 scored
+  rows come after a zero-flow row (query P5).
+- `Clotted` in the first 3 h of a stay's first circuit, which the
+  clot-charted rule ignores: fewer than 10 circuits (query P5).
+- Every `Clotted` entry in stays with an included circuit: 1,722 fall in some
+  circuit's end window, 213 mid-circuit (finding 2), and 13 between circuits,
+  used by none.
+- Reason-window ties: none (query C).
+
+### Appendix P. How the circuit numbers were produced
+
+Run from the repo root. The database is attached read-only; the circuits are
+rebuilt in memory with the repo's SQL and config.
+
+```python
+import duckdb
+from crrt import circuits, config
+
+cfg = config.load()
+con = duckdb.connect()
+con.execute("ATTACH 'data/crrt.duckdb' AS src (READ_ONLY)")
+for t in ["chartevents", "icustays", "admissions"]:
+    con.execute(f"CREATE VIEW {t} AS SELECT * FROM src.main.{t}")
+circuits.bind(con, cfg)
+body = circuits.SQL_PATH.read_text().split("CREATE OR REPLACE TABLE crrt_circuits AS", 1)[1]
+ctes = body[:body.index("\nSELECT\n    row_number()")]
+con.execute("CREATE TABLE pieces AS " + ctes + "\nSELECT * FROM pieces_numbered")
+con.execute("CREATE TABLE circ AS " + body.rstrip().rstrip(";"))
+# circ EXCEPT src.main.crrt_circuits, both ways, on
+# (stay_id, circuit_no, circuit_start, circuit_end, termination_class): 0 rows.
+```
+
+P1. The reused New Filter (windows as in `new_filter_at_start`).
+
+```sql
+WITH p AS (SELECT *, lag(piece_start) OVER w AS prev_start
+           FROM pieces WINDOW w AS (PARTITION BY stay_id ORDER BY piece_start)),
+s AS (SELECT p.*, (SELECT max(x.charttime) FROM chartevents x
+                   WHERE x.stay_id = p.stay_id AND x.itemid = 224146 AND x.value = 'New Filter'
+                     AND x.charttime BETWEEN p.piece_start - INTERVAL 3 HOUR
+                                         AND p.piece_start + INTERVAL 1 HOUR) AS nf
+      FROM p WHERE kind = 'segment_start' AND start_reason = 'new_filter')
+SELECT count(*), count(*) FILTER (WHERE nf <= prev_start + INTERVAL 1 HOUR),
+       median(epoch(piece_start - prev_end) / 3600)
+FROM s WHERE nf <= prev_end;
+-- Then joined to circ (previous circuit's duration_hours), src.main.crrt_cohort
+-- (included) and src.main.adjudication_sample (stay_id, circuit_start).
+```
+
+P2. Joins after a stop entry: for each piece with `start_reason` null in an
+included circuit, whether `Discontinued` or `Recirculating` is charted in the
+earlier piece's `stopped_at_end` window, and whether `Reinitiated` is charted
+between the earlier piece's end and 1 h after the restart; counts and the
+median gap.
+
+P3. Shared and late clot entries: every `Clotted` entry matched to every
+circuit whose `clotted_at_end` window holds it; entries matched by two
+circuits, with each circuit's inclusion and class; included `clotted`
+circuits whose only matches are shared entries, and their positive rows in
+`circuit_failure_labels`. Late evidence: for each included circuit, the
+earliest entry in the window that decides its class (for `clotted`, the
+earliest 224146 `Clotted` in `clotted_at_end`, or if none, the earliest
+225956 `Clotted` in `reason_at_end`), compared with the `circuit_start` of
+the stay's next circuit of any length.
+
+P4. `death` circuits by `admissions.deathtime − circuit_end`, and whether
+the stay has a later circuit. Included circuits not `last_of_stay` whose
+later circuits are all under `cohort.min_session_duration_hours`, by class.
+
+P5. For each included circuit, the last 224144 blood flow at or above its
+plausibility bound's low end inside the circuit, compared with
+`circuit_end`; `Clotted` entries between that time less 1 h and the end
+window's start; scored rows at or after the first lower blood-flow row that
+follows it. `Clotted` entries in the first `clotted_at_end` `after` hours of
+a `first_of_stay` circuit, outside its end window.

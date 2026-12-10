@@ -2,6 +2,38 @@
 
 Every judgment call, with its date (plan Part 14). Newest first.
 
+## 2026-12-10 — Circuit algorithm audit: one bug, two questions for clinicians
+
+Context. A read-only pass on `sql/crrt_circuits.sql` alone, because its
+classes are what the clinical co-investigators will be asked to agree with.
+The circuits were rebuilt in memory from the repo's SQL and match the stored
+table exactly. Full record: `docs/pre_osf_review.md`, "Addendum,
+2026-12-10". Nothing is decided here.
+
+Findings:
+
+- C1, a bug. The New Filter window at a piece's start does not check that
+  the entry belongs to the gap, so one entry can start two pieces. 179
+  included circuits start a median 2.4 h after their filter did, each after
+  a short excluded fragment of the same filter. Fewer than 10 are in the
+  frozen sample, so a fix breaks its fingerprint.
+- C2, for clinicians. About 120 joins follow `Discontinued` with no
+  `Reinitiated` charted. Is the set reused, or a new one not charted?
+- C3, for clinicians. For 99 included `clotted` circuits (420 positive rows)
+  the only clot entry is shared with a short replacement filter. 36 are
+  classed only by entries charted after the next filter was running; 57 more
+  share a timestamp with its start.
+- C4. Some non-event circuits are in the wrong non-event class: `death` when
+  another circuit followed (26 and fewer than 10), `undocumented` that would
+  be `crrt_ended` without short fragments (21), and evidence inside the next
+  circuit (34). No label changes.
+
+Before registration. Fix C1 and re-freeze the sample, logged, or log why
+not. Get answers to C2 and C3. Decide on C4. `BEFORE_OSF_CHECKLIST.md` §12.
+
+Where it applies. `sql/crrt_circuits.sql`; `docs/pre_osf_review.md`;
+`BEFORE_OSF_CHECKLIST.md` §12.
+
 ## 2026-12-09 — Pre-registration review: what to settle before registering
 
 Context. A read-only review of `main` at 4e3cbe5, before the registration
