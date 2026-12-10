@@ -222,6 +222,47 @@ declined" in `docs/decisions.md`.
 - [ ] The registration specifies rung 2 as the landmark, competing-risks
       discrete-time model.
 
+## 12. Close the 2026-12-09 review
+
+Added 2026-12-09: see `docs/pre_osf_review.md` and "Pre-registration review"
+in `docs/decisions.md`. Each box closes with a dated entry in the log.
+Findings 1, 2, 3, 5, 6 and 7 change what the registration says or registers,
+so they close before submission.
+
+- [ ] Finding 1: §1 rewritten. "Seen" adds feasibility §2.4 (pressure change
+      by how circuits end), §2.5 (nurse charting by how circuits end, which
+      is the `Clots Increasing` comparator's sensitivity), the
+      clotted-circuit pressure rates behind `pressure_clip_margin_mmhg`
+      (2026-10-03) and catheter site by how circuits end (2026-10-04,
+      "Access features"). The registration says the nurse rule's window and
+      the clip margin were chosen after seeing them. §0's second and third
+      boxes cannot be ticked as written.
+- [ ] Finding 2: the clinical answer on a mid-circuit `Clotted`
+      (2026-11-29) and the label rule for a documented clot inside the
+      window, logged. If circuits change, the new adjudication frame and
+      fingerprint are logged before registering.
+- [ ] Finding 3: Phoxillum (230083, 230084) and ongoing phosphate
+      supplementation built as features, or the reason they are not logged;
+      whether Phoxillum is a registered subgroup decided.
+- [ ] Finding 4: the queries behind contribution 2's numbers (feasibility
+      §2.2, §2.4) and the Yang rates (2026-10-05) in the pipeline, or those
+      numbers kept out of the manuscript.
+- [ ] Finding 5: every table the registration copies from the log
+      regenerated on the current tables.
+- [ ] Finding 6: the 4 h floor kept with a stated reason, or changed, and
+      logged.
+- [ ] Finding 7: whether the segment-gap analyses stay decided (left open in
+      2026-10-04, "Sensitivity analyses") before §7 is copied.
+- [ ] Finding 8: `test/per-patient-joins` pushed and merged.
+- [ ] Finding 9: the calcium-ratio pairing rule decided; the circuit-start
+      dependency stated.
+- [ ] Finding 10: the `labevents` itemids listed where the itemid review
+      lives; the fingerprint description of 2026-12-01 amended.
+- [ ] The six questions for the faculty mentor in the review answered and
+      logged.
+- [ ] The event-count kill rule (§5) given its unit.
+- [ ] arXiv 2602.22902 verified and cited in Part 3.1 of the outline.
+
 ## After submission
 
 - Any change goes in as an OSF update with a dated rationale, mirrored in
