@@ -1098,7 +1098,10 @@ shared entries, so it may document the short replacement filter rather than
 this one. Separately, 93 of the 1,453 included `clotted` circuits that have a
 later circuit are classed only by entries charted after that circuit
 started: 55 by `Clotted` entries that all follow its start, and 38 by a
-225956 `Clotted` reason alone, whose 6 h window reaches into it. The groups
+225956 `Clotted` reason alone, whose 6 h window reaches into it. In 57 of
+the 93 the entry has the same timestamp as the next circuit's start, which
+reads as the change charted in one go. Only 36 (20 by `Clotted`, 16 by the
+reason alone) were charted after the next filter was running. The groups
 overlap.
 
 Effect: a few percent of the primary events rest on an entry whose filter is

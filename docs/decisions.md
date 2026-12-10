@@ -20,8 +20,9 @@ Findings:
 - C2, for clinicians. About 120 joins follow `Discontinued` with no
   `Reinitiated` charted. Is the set reused, or a new one not charted?
 - C3, for clinicians. For 99 included `clotted` circuits (420 positive rows)
-  the only clot entry is shared with a short replacement filter, and 93 are
-  classed only by entries charted after the next filter started.
+  the only clot entry is shared with a short replacement filter. 36 are
+  classed only by entries charted after the next filter was running; 57 more
+  share a timestamp with its start.
 - C4. Some non-event circuits are in the wrong non-event class: `death` when
   another circuit followed (26 and fewer than 10), `undocumented` that would
   be `crrt_ended` without short fragments (21), and evidence inside the next
