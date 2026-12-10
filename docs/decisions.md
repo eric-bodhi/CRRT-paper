@@ -2,6 +2,65 @@
 
 Every judgment call, with its date (plan Part 14). Newest first.
 
+## 2026-12-09 — Pre-registration review: what to settle before registering
+
+Context. A read-only review of `main` at 4e3cbe5, before the registration
+and before any model is fit. Its full record, with the evidence and the query
+behind every number, is `docs/pre_osf_review.md`. Nothing is decided here:
+each finding stays open until an entry of its own settles it.
+
+Result. `.claude/check`: 378 passed. Full suite: 416 passed. The feature
+tables use only data stored by *t*, apart from the calcium ratio (finding
+9). The stored tables reproduce the 2026-11-29 counts, and both adjudication
+fingerprints reproduce.
+
+Findings, worst first:
+
+1. The registration plan says no feature–outcome association and no
+   comparator performance was seen. Feasibility §2.4–2.5, 2026-10-03
+   ("Plausibility bounds for the CRRT machine items") and 2026-10-04
+   ("Access features") show both, and the nurse rule's window (2026-10-07)
+   and the pressure clip margin were chosen after them.
+2. 857 labelled negative rows in 164 circuits have a `Clotted` charted inside
+   their window. The mid-circuit `Clotted` question of 2026-11-29 decides
+   them, and a "yes" changes circuits and the frozen adjudication frame.
+3. Phoxillum and ongoing phosphate supplements are not features, although
+   2026-10-03 says the feature stage carries them.
+4. Contribution 2's pressure validation and the 43% gap-rule figure come from
+   scripts outside the repo, and the Yang rates of 2026-10-05 from a query
+   outside `run_all.sh`.
+5. Tables of 2026-10-04, 2026-10-07 and 2026-10-17 predate 2026-11-29. The
+   test era now has 1,836 positive of 59,040 labelled rows, not 2,147 of
+   67,886.
+6. The 4 h floor selects circuits on their final duration. It removes 192
+   circuits of 2.5–4 h, 46 of them clotted, that could have had scored rows.
+7. The segment-gap analyses mostly change the downtime rule: at 1 h, 28%
+   fewer rows are scored.
+8. The cross-patient and cross-stay tests on main cannot fail. The fix is on
+   the unpushed branch `test/per-patient-joins`.
+9. Two small dependencies on data after *t*: the calcium-ratio partner, and
+   198 circuit starts documented only after the first scored row.
+10. The 17 `labevents` itemids are not in `docs/itemids.md`, and 2026-12-01
+    describes the assignment fingerprint without the reader name the code
+    hashes.
+
+Before registration. Settle 1, 2, 3, 5, 6 and 7, and get the faculty
+mentor's answers to the six questions in the review: each changes what the
+registration says or registers. The rest can follow.
+`BEFORE_OSF_CHECKLIST.md` §12 lists them.
+
+Feasibility. Feasible. Volume is not the constraint: circuit failure has
+1,562 event circuits in 853 patients, 393 of them in 194 patients in the test
+era, and hypophosphatemia has 1,298 event stays. The risks are label validity
+(κ expected near 0.64 against 0.6, adjudication not started), the work still
+ahead (everything from the fold map to the figures), and how much is
+registered. A non-systematic search found no hourly per-circuit model on
+MIMIC. arXiv 2602.22902 (February 2026; one ICU in Florence, a label defined
+by pressure thresholds, 10–60 min ahead) is new and belongs in Part 3.1 once
+verified.
+
+Where it applies. `docs/pre_osf_review.md`; `BEFORE_OSF_CHECKLIST.md` §12.
+
 ## 2026-12-01 — Two readers split the sample
 
 **Context.** Three clinical co-investigators joined on 2026-12-01, all
