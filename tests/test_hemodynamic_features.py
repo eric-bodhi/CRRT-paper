@@ -179,8 +179,12 @@ def test_vital_from_the_previous_filter_of_the_stay_counts():
 
 
 def test_other_stays_vitals_never_count():
-    rows = Chart().circuit(1, 0, 4).vital("map", 1, MAP, stay=2).run()
-    assert rows[(1, 4)]["map_last"] is None
+    """Patient 2 has a circuit too, so their rows get past the prefilters and
+    only the joins keep them from patient 1."""
+    rows = (Chart().circuit(1, 0, 4).circuit(2, 0, 4, stay=2, subject=2)
+            .vital("map", 1, MAP, stay=2).lab("lactate", 1, LACTATE, subject=2).run())
+    assert rows[(1, 4)]["map_last"] is None and rows[(1, 4)]["lactate_last"] is None
+    assert rows[(2, 4)]["map_last"] == MAP and rows[(2, 4)]["lactate_last"] == LACTATE
 
 
 def test_vital_has_window_statistics():

@@ -145,8 +145,11 @@ def test_lab_counts_on_the_next_circuit_of_the_patient():
 
 
 def test_other_patients_labs_never_count():
-    rows = Chart().circuit(1, 0, 4).lab("platelets", 1, PLT, subject=2).run()
+    """Patient 2 has a circuit too, so their lab gets past the prefilter and
+    only the join can keep it from patient 1."""
+    rows = Chart().circuit(1, 0, 4).circuit(2, 0, 4, subject=2).lab("platelets", 1, PLT, subject=2).run()
     assert rows[(1, 4)]["platelets_last"] is None
+    assert rows[(2, 4)]["platelets_last"] == PLT
 
 
 def test_latest_draw_wins_and_hours_since_is_from_its_charttime():

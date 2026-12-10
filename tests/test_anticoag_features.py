@@ -216,8 +216,16 @@ def test_lab_before_the_circuit_counts_within_the_lab_lookback():
 
 
 def test_other_patients_labs_never_count():
-    rows = Chart().circuit(1, 0, 4).lab("ionized_calcium", 1, ICA, subject=2).run()
-    assert rows[(1, 4)]["ionized_calcium_last"] is None
+    """Patient 2 has a circuit too, so their rows get past the prefilters and
+    only the joins keep them from patient 1: a charted rate on stay 2, and an
+    ionized calcium that patient 1's total calcium must not pair with."""
+    rows = (Chart().circuit(1, 0, 4).circuit(2, 0, 4, stay=2, subject=2)
+            .lab("ionized_calcium", 1, ICA, subject=2).lab("total_calcium", 1, TCA)
+            .value("citrate_rate", 1, 180, stay=2).run())
+    one, two = rows[(1, 4)], rows[(2, 4)]
+    assert one["ionized_calcium_last"] is None and one["calcium_ratio_last"] is None
+    assert one["citrate_rate_last"] is None
+    assert two["ionized_calcium_last"] == ICA and two["citrate_rate_last"] == 180
 
 
 def test_out_of_bound_lab_is_missing_and_bounds_are_inclusive():
@@ -269,10 +277,15 @@ def test_ratio_uses_the_nearest_ionized_and_the_earlier_on_a_tie():
     assert rows[(1, 4)]["calcium_ratio_last"] == pytest.approx(TCA / MG_PER_MMOL / 1.0)
 
 
-def test_ratio_waits_for_both_results():
-    rows = (Chart().circuit(1, 0, 4)
-            .lab("total_calcium", 1, TCA, stored_h=2.5).lab("ionized_calcium", 1, ICA).run())
-    assert rows[(1, 2)]["ionized_calcium_last"] == ICA
+@pytest.mark.parametrize("late", ["total_calcium", "ionized_calcium"])
+def test_ratio_waits_for_both_results(late):
+    value = {"total_calcium": TCA, "ionized_calcium": ICA}
+    c = Chart().circuit(1, 0, 4)
+    for name, v in value.items():
+        c.lab(name, 1, v, stored_h=2.5 if name == late else None)
+    rows = c.run()
+    (on_time,) = set(value) - {late}
+    assert rows[(1, 2)][f"{on_time}_last"] == value[on_time]
     assert rows[(1, 2)]["calcium_ratio_last"] is None
     assert rows[(1, 3)]["calcium_ratio_last"] is not None
 

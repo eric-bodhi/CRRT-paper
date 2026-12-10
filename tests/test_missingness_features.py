@@ -186,9 +186,10 @@ def test_draws_count_back_to_exactly_the_lookback():
 
 
 def test_draws_on_another_circuit_count_and_other_patients_never():
-    rows = (Chart().circuit(1, 0, 2).circuit(2, 3, 5)
+    rows = (Chart().circuit(1, 0, 2).circuit(2, 3, 5).circuit(3, 3, 5, subject=2)
             .lab("platelets", 1, PLT).lab("platelets", 4, PLT, subject=2).run())
     assert rows[(2, 5)][n("platelets")] == 1
+    assert rows[(3, 5)][n("platelets")] == 1
 
 
 def test_out_of_bound_results_are_not_draws_and_bounds_are_inclusive():
